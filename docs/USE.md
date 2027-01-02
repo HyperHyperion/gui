@@ -35,3 +35,40 @@ The list of machines is the file `hyperhyperion/machines.txt` in the directory f
 Start the emulator with its [control interface](https://github.com/HyperHyperion/core/blob/main/docs/CONTROL.md) on a TCP port. Then type the address and the token on the first screen.
 
 If you close the window, an emulator that the window started ends. An emulator that you connected to continues.
+
+## Start a system for Hyperion
+
+The program accepts Hyperion configuration files. The file names in a configuration are relative to the directory of the file. If this directory has the name `conf`, they are relative to the directory above it, as in TK4-.
+
+The emulator gets the environment variables of the program, such as `HERCULES_RC`. For TK4-, this command starts MVS without questions:
+
+```
+HERCULES_RC=scripts/ipl.rc hyperhyperion-gui tk4-/conf/tk4-.cnf
+```
+
+## Use a terminal
+
+On the page "Terminals", select a free device and open the terminal. Each terminal has its own tab. These are its keys:
+
+| Key | Function |
+| --- | --- |
+| F1 to F12 | PF1 to PF12 |
+| Shift and F1 to F12 | PF13 to PF24 |
+| Alt and 1, 2 or 3 | PA1, PA2 or PA3 |
+| Page Up, Page Down | PF7, PF8 |
+| Esc, or Ctrl+R | Reset |
+| Ctrl+L | Clear |
+| Ctrl+A | Attention |
+| Ctrl+S | System request |
+| Ctrl+E | Erase to the end of the field |
+| Ctrl+U | Erase all input |
+| Ctrl+D | Duplicate |
+| Ctrl+F | Field mark |
+| Shift+Enter | New line |
+| End | The end of the field |
+| Ctrl and an arrow key | The next or the previous word |
+| Ctrl+C, Ctrl+V | Copy, paste |
+
+Move the mouse with the button pressed to select text. Without a selection, Ctrl+C copies the complete screen.
+
+Ctrl+Tab opens the next tab of the window.

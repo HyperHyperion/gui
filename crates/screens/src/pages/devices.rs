@@ -5,7 +5,7 @@ use super::{Group, Page, Path};
 use crate::file_field::FileField;
 use crate::icon::Icon;
 use crate::parts::{self, Look, Table};
-use crate::session::Scope;
+use crate::session::{Destination, Scope};
 use crate::theme::Theme;
 use egui::{RichText, Ui};
 use gui_model::{Device, DeviceKind, DeviceStatus, Prompts};
@@ -46,7 +46,7 @@ impl Devices {
         texts.iter().any(|text| text.to_lowercase().contains(&filter))
     }
 
-    /// Shows the tasks for a device that can get a file.
+    /// Shows the tasks for a device.
     ///
     /// - `ui`: the page.
     /// - `scope`: the machine and the host.
@@ -57,6 +57,7 @@ impl Devices {
             DeviceKind::Tape => ("Tape file", "Put in drive"),
             DeviceKind::Reader => ("File with cards", "Put in reader"),
             DeviceKind::Printer | DeviceKind::Punch => ("Output file", "Use this file"),
+            DeviceKind::Terminal => return show_terminal(ui, scope, device),
             _ => return,
         };
         let title = match wanted {
@@ -126,6 +127,28 @@ impl Page for Devices {
             }
         });
     }
+}
+
+/// Shows the tasks for a 3270 terminal.
+///
+/// - `ui`: the page.
+/// - `scope`: the machine and the host.
+/// - `device`: the terminal.
+fn show_terminal(ui: &mut Ui, scope: &mut Scope, device: &Device) {
+    let number = device.number();
+    let is_own = scope.terminals.iter().any(|terminal| terminal == number);
+    parts::pane(ui, parts::bold(format!("Terminal {number}"), 16.0), |ui| {
+        if device.model != "3270" {
+            ui.label("Connect a program for 3270 printers to this device.");
+        } else if device.status == DeviceStatus::Connected && !is_own {
+            ui.label(format!("A client at {} uses this terminal.", device.source));
+        } else if !scope.host.abilities().open_terminals {
+            let port = scope.machine.terminal_port();
+            ui.label(format!("Connect a 3270 program to port {port} of the emulator."));
+        } else if parts::button(ui, "Open the terminal", Look::Main).clicked() {
+            scope.next = Some(Destination::Terminal(number.to_owned()));
+        }
+    });
 }
 
 /// Shows a table of devices. The result is the index of the device that the user selected now.

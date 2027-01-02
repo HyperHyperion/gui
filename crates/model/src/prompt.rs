@@ -71,6 +71,11 @@ impl Prompts {
     ///
     /// - `line`: the line.
     pub(crate) fn read(&mut self, line: &str) {
+        // MVS prints nothing before it has its parameters. Thus a new line tells that somebody
+        // answered, such as a script or a different client.
+        if !line.trim().is_empty() {
+            self.open.retain(|open| *open != Prompt::Parameters);
+        }
         if let Some(prompt) = Prompt::find(line) {
             // A second request for the same thing replaces the first one.
             self.open.retain(|open| !open.is_same(&prompt));
@@ -192,11 +197,15 @@ mod tests {
     fn a_reply_closes_its_question() {
         let mut prompts = Prompts::default();
         prompts.read("IEA101A SPECIFY SYSTEM PARAMETERS");
+        prompts.answer("R 0,clpa");
+        assert!(prompts.open().is_empty());
+        prompts.read("IEA101A SPECIFY SYSTEM PARAMETERS");
+        prompts.read(" ");
+        assert_eq!(prompts.open(), [Prompt::Parameters]);
         prompts.read("*01 FIRST QUESTION");
         prompts.read("*02 SECOND QUESTION");
         prompts.read("*02 SECOND QUESTION");
-        assert_eq!(prompts.open().len(), 3);
-        prompts.answer("R 0,clpa");
+        assert_eq!(prompts.open().len(), 2);
         prompts.answer("d t");
         prompts.read("IEE600I REPLY TO 01 IS;'YES'");
         assert_eq!(prompts.open().len(), 1);

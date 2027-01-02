@@ -5,6 +5,7 @@ use crate::recent::Recent;
 use eframe::egui::Context;
 use etcetera::BaseStrategy;
 use gui_link::Link;
+use gui_protocol::Transport;
 use gui_screens::{Abilities, Connection, Host, MachineFile, machine_name};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -13,9 +14,14 @@ use std::thread;
 /// The environment variable with the path of the emulator.
 const VARIABLE: &str = "HYPERHYPERION";
 
+/// The address of this computer.
+const LOCAL: &str = "127.0.0.1";
+
 /// This computer.
 pub struct Computer {
     recent: Recent,
+    /// The name or the address of the computer with the emulator.
+    emulator: String,
 }
 
 impl Computer {
@@ -23,13 +29,13 @@ impl Computer {
     pub fn new() -> Self {
         let settings = etcetera::choose_base_strategy().ok();
         let file = settings.map(|all| all.config_dir().join("hyperhyperion/machines.txt"));
-        Self { recent: Recent::read(file) }
+        Self { recent: Recent::read(file), emulator: LOCAL.into() }
     }
 }
 
 impl Host for Computer {
     fn abilities(&self) -> Abilities {
-        Abilities { start_emulator: true, connect: true, choose_files: true }
+        Abilities { start_emulator: true, connect: true, choose_files: true, open_terminals: true }
     }
 
     fn machines(&self) -> Vec<MachineFile> {
@@ -49,14 +55,23 @@ impl Host for Computer {
                 "The emulator does not start: {error}. Set {VARIABLE} to the path of the emulator."
             )
         })?;
+        self.emulator = LOCAL.into();
         // The machine also operates if the list is not writable.
         let _ = self.recent.add(&path.to_string_lossy());
         Ok(Box::new(link))
     }
 
     fn connect(&mut self, ctx: &Context, address: &str) -> Connection {
+        // An address of IPv6 has more than one colon, and brackets: [::1]:4000.
+        self.emulator = address.rsplit_once(':').map_or(address, |(host, _)| host).to_owned();
         let ctx = ctx.clone();
         Ok(Box::new(Link::connect(address, move || ctx.request_repaint())))
+    }
+
+    fn open_terminal(&mut self, ctx: &Context, port: u16) -> Option<Box<dyn Transport<Vec<u8>>>> {
+        let ctx = ctx.clone();
+        let address = format!("{}:{port}", self.emulator);
+        Some(Box::new(Link::connect(&address, move || ctx.request_repaint())))
     }
 
     fn choose_file(&mut self, ctx: &Context, title: &str) -> Option<Receiver<Option<String>>> {

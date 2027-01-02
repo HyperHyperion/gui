@@ -211,6 +211,14 @@ impl Machine {
         self.command(&format!("devinit {} {}", crate::short_number(device), quoted(file)));
     }
 
+    /// Returns the TCP port for the terminals.
+    pub fn terminal_port(&self) -> u16 {
+        /// The port of the emulator if the configuration has none.
+        const USUAL: u16 = 3270;
+        let port = self.properties.get("console").and_then(|console| console.get("port"));
+        port.and_then(|port| u16::try_from(port.as_u64()?).ok()).unwrap_or(USUAL)
+    }
+
     /// Selects the CPU whose registers come into [`Machine::registers`] at intervals.
     ///
     /// - `cpu`: the address of the CPU, or `None` if no window shows registers.

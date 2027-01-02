@@ -14,6 +14,8 @@ pub struct Abilities {
     pub connect: bool,
     /// The user can choose a file with a window of the host.
     pub choose_files: bool,
+    /// The host can open a connection to the terminal port of the emulator.
+    pub open_terminals: bool,
 }
 
 /// The connection to an emulator, or the reason why there is none.
@@ -62,6 +64,16 @@ pub trait Host {
     /// - `ctx`: the window. It must draw again after each signal of the connection.
     fn connect_again(&mut self, ctx: &Context) -> Option<Connection> {
         let _ = ctx;
+        None
+    }
+
+    /// Opens a connection to the terminal port of the emulator that the host started or connected to
+    /// last.
+    ///
+    /// - `ctx`: the window. It must draw again after each signal of the connection.
+    /// - `port`: the number of the port.
+    fn open_terminal(&mut self, ctx: &Context, port: u16) -> Option<Box<dyn Transport<Vec<u8>>>> {
+        let _ = (ctx, port);
         None
     }
 

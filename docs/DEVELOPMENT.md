@@ -42,6 +42,21 @@ The parts that the pages share, such as buttons, fields and tables, are in `part
 
 Tables and the log draw only the visible rows.
 
+## Terminal
+
+The directory `crates/screens/src/terminal` contains the tab for a 3270 terminal. [PCOMM-rs](https://github.com/OpenPCOMM/PCOMM-rs) does the protocol, the screen and the keyboard state. Its crate `openpcomm-core` has no window and no network:
+
+| Part | Task |
+| --- | --- |
+| `Host::open_terminal` | Opens the connection to the terminal port |
+| `openpcomm_core` | Reads the 3270 data, and makes the answers |
+| `view.rs` | Draws the cells |
+| `keys.rs` | Connects the keys of the computer to the keys of the terminal |
+
+The terminal gives the device number to the emulator as the LU name. Thus the user gets the selected device.
+
+`Cargo.toml` contains a fixed commit of PCOMM-rs, because its interface can change. Terminals do not operate in a browser yet, because the library needs `std::time::Instant`.
+
 ## Tests
 
 ```

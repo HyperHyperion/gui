@@ -10,6 +10,7 @@ use emulator::Emulator;
 use gui_protocol::{Signal, Transport};
 use gui_screens::{Abilities, App, Connection, Host};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,11 +20,12 @@ use std::time::{Duration, Instant};
 struct Computer {
     emulator: Emulator,
     started: Rc<RefCell<Vec<String>>>,
+    port: Rc<RefCell<Port>>,
 }
 
 impl Host for Computer {
     fn abilities(&self) -> Abilities {
-        Abilities { start_emulator: true, connect: true, choose_files: false }
+        Abilities { start_emulator: true, connect: true, choose_files: false, open_terminals: true }
     }
 
     fn start(&mut self, _ctx: &egui::Context, configuration: &str) -> Connection {
@@ -31,8 +33,37 @@ impl Host for Computer {
         Ok(Box::new(self.emulator.clone()))
     }
 
+    fn open_terminal(
+        &mut self,
+        _ctx: &egui::Context,
+        port: u16,
+    ) -> Option<Box<dyn Transport<Vec<u8>>>> {
+        assert_eq!(port, 3270);
+        Some(Box::new(TerminalSide(Rc::clone(&self.port))))
+    }
+
     fn connect_again(&mut self, _ctx: &egui::Context) -> Option<Connection> {
         Some(Ok(Box::new(self.emulator.clone())))
+    }
+}
+
+/// The terminal port of the emulator. It has the two directions of one connection.
+#[derive(Default)]
+struct Port {
+    to_client: VecDeque<Signal<Vec<u8>>>,
+    from_client: Vec<u8>,
+}
+
+/// The side of the terminal.
+struct TerminalSide(Rc<RefCell<Port>>);
+
+impl Transport<Vec<u8>> for TerminalSide {
+    fn send(&mut self, message: Vec<u8>) {
+        self.0.borrow_mut().from_client.extend(message);
+    }
+
+    fn receive(&mut self) -> Option<Signal<Vec<u8>>> {
+        self.0.borrow_mut().to_client.pop_front()
     }
 }
 
@@ -51,6 +82,7 @@ impl Transport for Ended {
 struct Window {
     emulator: Emulator,
     started: Rc<RefCell<Vec<String>>>,
+    port: Rc<RefCell<Port>>,
     harness: Harness<'static, Option<App>>,
 }
 
@@ -59,11 +91,15 @@ impl Window {
     ///
     /// - `prepare`: changes the program before the first frame.
     fn new(prepare: impl FnOnce(&mut App, &Emulator) + 'static) -> Self {
-        let (emulator, started) = (Emulator::new(), Rc::default());
-        let host = Computer { emulator: emulator.clone(), started: Rc::clone(&started) };
+        let (emulator, started, port) = (Emulator::new(), Rc::default(), Rc::default());
+        let host = Computer {
+            emulator: emulator.clone(),
+            started: Rc::clone(&started),
+            port: Rc::clone(&port),
+        };
         let emulator_of_host = emulator.clone();
         let harness = Self::with_host(host, move |app| prepare(app, &emulator_of_host));
-        Self { emulator, started, harness }
+        Self { emulator, started, port, harness }
     }
 
     /// Opens a window with a different host.
@@ -224,6 +260,43 @@ fn the_window_connects_again() {
     let mut window = Window::new(|app, _| {
         app.open("MVS", Ended(Some(Signal::Closed("the connection ended".into()))), None);
     });
+    window.wait("14 devices");
+}
+
+#[test]
+fn a_terminal_shows_the_host_and_sends_the_keys() {
+    let mut window = Window::with_machine();
+    window.click("Terminal 0C1");
+    window.click("Open the terminal");
+
+    // The host asks for the type of the terminal, and then it starts the 3270 mode.
+    let host = Rc::clone(&window.port);
+    let send = |data: &[u8]| {
+        host.borrow_mut().to_client.push_back(Signal::Message(data.to_vec()));
+    };
+    send(b"\xff\xfd\x18\xff\xfa\x18\x01\xff\xf0");
+    window.draw();
+    let answer = std::mem::take(&mut host.borrow_mut().from_client);
+    let answer = String::from_utf8_lossy(&answer).into_owned();
+    assert!(answer.contains("IBM-3279-2-E@0C1"), "{answer:?}");
+
+    // Erase the screen, write LOGON in EBCDIC, and start an input field with the cursor.
+    send(b"\xff\xfd\x19\xff\xfb\x19\xff\xfd\x00\xff\xfb\x00");
+    send(b"\xf5\xc3\x11\x40\x40\x1d\x60\xd3\xd6\xc7\xd6\xd5\x1d\x40\x13\xff\xef");
+    window.draw();
+    let mut screens = window.harness.query_all_by_label("Terminal 0C1");
+    assert!(screens.any(|node| node.value().is_some_and(|text| text.contains(" LOGON"))));
+    drop(screens);
+
+    host.borrow_mut().from_client.clear();
+    window.harness.event(egui::Event::Text("ab".into()));
+    window.harness.key_press(egui::Key::Enter);
+    window.draw();
+    // The key Enter, the address of the cursor, the address of the field and its characters.
+    let record = host.borrow().from_client.clone();
+    assert_eq!(record, b"\x7d\x40\xc9\x11\x40\xc7\x81\x82\xff\xef", "{record:x?}");
+
+    window.click("Disconnect");
     window.wait("14 devices");
 }
 

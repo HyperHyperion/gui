@@ -7,10 +7,11 @@ use crate::icon;
 use crate::messages::Messages;
 use crate::pages::Place;
 use crate::parts::{self, Look};
+use crate::terminal::Terminal;
 use crate::theme::{Font, Theme};
 use egui::{
-    Align, Color32, Context, Frame, Layout, Margin, Modal, Panel, RichText, Ui, ViewportCommand,
-    vec2,
+    Align, Color32, Context, Frame, Key, Layout, Margin, Modal, Modifiers, Panel, RichText, Ui,
+    ViewportCommand, vec2,
 };
 use gui_model::{CpuState, Machine, Prompt};
 use gui_protocol::Client;
@@ -25,6 +26,8 @@ pub struct Scope<'a> {
     pub machine: &'a mut Machine,
     /// The computer or the browser.
     pub host: &'a mut dyn Host,
+    /// The numbers of the devices that have a terminal in this window.
+    pub terminals: &'a [String],
     /// The page that opens next.
     pub next: Option<Destination>,
 }
@@ -35,6 +38,8 @@ pub enum Destination {
     Home(Place),
     /// The tab with the messages.
     Messages,
+    /// A terminal that is connected to the device with this number.
+    Terminal(String),
 }
 
 /// The tabs.
@@ -42,6 +47,8 @@ pub enum Destination {
 enum Tab {
     Home,
     Messages,
+    /// The terminal with this index.
+    Terminal(usize),
 }
 
 /// The one who started the emulator.
@@ -68,6 +75,7 @@ pub struct Session {
     tab: Tab,
     home: Home,
     messages: Messages,
+    terminals: Vec<Terminal>,
     /// True while the window asks if the emulator must end.
     is_ending: bool,
 }
@@ -89,6 +97,7 @@ impl Session {
             tab: Tab::Home,
             home,
             messages,
+            terminals: Vec::new(),
             is_ending: false,
         }
     }
@@ -104,15 +113,32 @@ impl Session {
             self.connect_again(ui.ctx(), host);
         }
         self.check_close(ui.ctx());
+        self.terminals.iter_mut().for_each(Terminal::update);
+        self.change_tab(ui);
         let is_open = self.show_header(ui, host.abilities());
-        let mut scope = Scope { name: &self.name, machine: &mut self.machine, host, next: None };
+        let terminals: Vec<_> =
+            self.terminals.iter().map(|terminal| terminal.device().to_owned()).collect();
+        let mut scope = Scope {
+            name: &self.name,
+            machine: &mut self.machine,
+            host,
+            terminals: &terminals,
+            next: None,
+        };
         match self.tab {
             Tab::Home => self.home.show(ui, &mut scope),
             Tab::Messages => self.messages.show(ui, &mut scope),
+            Tab::Terminal(index) => {
+                if !self.terminals[index].show(ui) {
+                    self.terminals.remove(index);
+                    self.tab = Tab::Home;
+                }
+            }
         }
         match scope.next {
             Some(Destination::Home(place)) => self.open(place),
             Some(Destination::Messages) => self.tab = Tab::Messages,
+            Some(Destination::Terminal(device)) => self.open_terminal(ui.ctx(), host, &device),
             None => {}
         }
         if self.is_ending {
@@ -175,6 +201,51 @@ impl Session {
         self.home.open(place);
     }
 
+    /// Opens the tab of a terminal. If there is none for this device, it connects a new one.
+    ///
+    /// - `ctx`: the context of the window.
+    /// - `host`: the computer or the browser.
+    /// - `device`: the number of the device.
+    fn open_terminal(&mut self, ctx: &Context, host: &mut dyn Host, device: &str) {
+        let index = self.terminals.iter().position(|terminal| terminal.device() == device);
+        let index = index.or_else(|| {
+            let connection = host.open_terminal(ctx, self.machine.terminal_port())?;
+            self.terminals.push(Terminal::new(device, connection));
+            Some(self.terminals.len() - 1)
+        });
+        if let Some(index) = index {
+            self.tab = Tab::Terminal(index);
+        }
+    }
+
+    /// Returns all tabs and their names.
+    fn tabs(&self) -> Vec<(Tab, String)> {
+        let terminals = self.terminals.iter().enumerate();
+        let terminals = terminals.map(|(index, terminal)| {
+            (Tab::Terminal(index), format!("Terminal {}", terminal.device()))
+        });
+        [(Tab::Home, "Home".into()), (Tab::Messages, "Messages".into())]
+            .into_iter()
+            .chain(terminals)
+            .collect()
+    }
+
+    /// Opens the next tab after the keys Ctrl and Tab. A terminal uses the key Tab itself, and
+    /// without this function, the keyboard cannot leave it.
+    ///
+    /// - `ui`: the window.
+    fn change_tab(&mut self, ui: &Ui) {
+        let (back, forward) = (Modifiers::CTRL | Modifiers::SHIFT, Modifiers::CTRL);
+        let step = ui.input_mut(|input| match () {
+            () if input.consume_key(back, Key::Tab) => -1,
+            () if input.consume_key(forward, Key::Tab) => 1,
+            () => 0,
+        });
+        let tabs = self.tabs();
+        let index = tabs.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0) as isize;
+        self.tab = tabs[(index + step).rem_euclid(tabs.len() as isize) as usize].0;
+    }
+
     /// Shows the name, the state, the buttons and the tabs. The result is false if the user
     /// closes the window of a machine that ended.
     ///
@@ -219,8 +290,8 @@ impl Session {
             });
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-                for (tab, name) in [(Tab::Home, "Home"), (Tab::Messages, "Messages")] {
-                    if parts::tab(ui, name, self.tab == tab, quiet).clicked() {
+                for (tab, name) in self.tabs() {
+                    if parts::tab(ui, &name, self.tab == tab, quiet).clicked() {
                         self.tab = tab;
                     }
                 }
