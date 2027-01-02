@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The window of one machine: the header, the tabs, and the page of the open tab.
 
+use crate::device_tab::DeviceTab;
 use crate::home::Home;
 use crate::host::{Abilities, Host};
 use crate::icon;
 use crate::messages::Messages;
 use crate::pages::Place;
 use crate::parts::{self, Look};
+use crate::printer::Printer;
 use crate::terminal::Terminal;
 use crate::theme::{Font, Theme};
 use egui::{
-    Align, Color32, Context, Frame, Key, Layout, Margin, Modal, Modifiers, Panel, RichText, Ui,
+    Align, Color32, Context, Frame, Key, Layout, Margin, Modifiers, Panel, RichText, Ui,
     ViewportCommand, vec2,
 };
 use gui_model::{CpuState, Machine, Prompt};
@@ -26,8 +28,10 @@ pub struct Scope<'a> {
     pub machine: &'a mut Machine,
     /// The computer or the browser.
     pub host: &'a mut dyn Host,
-    /// The numbers of the devices that have a terminal in this window.
-    pub terminals: &'a [String],
+    /// The path of the configuration file, if this window started the emulator.
+    pub configuration: Option<&'a str>,
+    /// The names of the tabs that belong to devices.
+    pub tabs: &'a [String],
     /// The page that opens next.
     pub next: Option<Destination>,
 }
@@ -40,6 +44,8 @@ pub enum Destination {
     Messages,
     /// A terminal that is connected to the device with this number.
     Terminal(String),
+    /// The output of the device with this name and this address.
+    Printer { name: String, address: String },
 }
 
 /// The tabs.
@@ -47,15 +53,15 @@ pub enum Destination {
 enum Tab {
     Home,
     Messages,
-    /// The terminal with this index.
-    Terminal(usize),
+    /// The tab of a device with this index.
+    Device(usize),
 }
 
 /// The one who started the emulator.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Owner {
-    /// This window. The emulator ends with the window.
-    Window,
+    /// This window, with this configuration file. The emulator ends with the window.
+    Window(String),
     /// The user. The emulator continues after the window closes.
     User,
 }
@@ -75,7 +81,8 @@ pub struct Session {
     tab: Tab,
     home: Home,
     messages: Messages,
-    terminals: Vec<Terminal>,
+    /// The tabs that belong to devices.
+    devices: Vec<Box<dyn DeviceTab>>,
     /// True while the window asks if the emulator must end.
     is_ending: bool,
 }
@@ -97,9 +104,14 @@ impl Session {
             tab: Tab::Home,
             home,
             messages,
-            terminals: Vec::new(),
+            devices: Vec::new(),
             is_ending: false,
         }
+    }
+
+    /// Shows the page that adds a device. A new machine needs its disks first.
+    pub fn add_device(&mut self) {
+        self.open(Place::AddDevice);
     }
 
     /// Shows the window. The result is false after the user closed it.
@@ -113,24 +125,33 @@ impl Session {
             self.connect_again(ui.ctx(), host);
         }
         self.check_close(ui.ctx());
-        self.terminals.iter_mut().for_each(Terminal::update);
+        self.devices.iter_mut().for_each(|tab| tab.update());
         self.change_tab(ui);
         let is_open = self.show_header(ui, host.abilities());
-        let terminals: Vec<_> =
-            self.terminals.iter().map(|terminal| terminal.device().to_owned()).collect();
+        let open = match self.tab {
+            Tab::Device(index) => self.devices.get(index),
+            _ => None,
+        };
+        self.machine.watch_printer(open.and_then(|tab| tab.printer()));
+        let tabs: Vec<_> = self.devices.iter().map(|tab| tab.name()).collect();
+        let configuration = match &self.owner {
+            Owner::Window(configuration) => Some(configuration.as_str()),
+            Owner::User => None,
+        };
         let mut scope = Scope {
             name: &self.name,
             machine: &mut self.machine,
             host,
-            terminals: &terminals,
+            configuration,
+            tabs: &tabs,
             next: None,
         };
         match self.tab {
             Tab::Home => self.home.show(ui, &mut scope),
             Tab::Messages => self.messages.show(ui, &mut scope),
-            Tab::Terminal(index) => {
-                if !self.terminals[index].show(ui) {
-                    self.terminals.remove(index);
+            Tab::Device(index) => {
+                if !self.devices[index].show(ui, scope.machine) {
+                    self.devices.remove(index);
                     self.tab = Tab::Home;
                 }
             }
@@ -138,7 +159,16 @@ impl Session {
         match scope.next {
             Some(Destination::Home(place)) => self.open(place),
             Some(Destination::Messages) => self.tab = Tab::Messages,
-            Some(Destination::Terminal(device)) => self.open_terminal(ui.ctx(), host, &device),
+            Some(Destination::Terminal(device)) => {
+                let port = self.machine.terminal_port();
+                self.open_tab(&format!("Terminal {device}"), |_| {
+                    let connection = host.open_terminal(ui.ctx(), port)?;
+                    Some(Box::new(Terminal::new(&device, connection)))
+                });
+            }
+            Some(Destination::Printer { name, address }) => {
+                self.open_tab(&name, |name| Some(Box::new(Printer::new(name, address))));
+            }
             None => {}
         }
         if self.is_ending {
@@ -182,7 +212,7 @@ impl Session {
     fn check_close(&mut self, ctx: &Context) {
         let is_open = self.machine.closed.is_none();
         if is_open
-            && self.owner == Owner::Window
+            && matches!(self.owner, Owner::Window(_))
             && ctx.input(|input| input.viewport().close_requested())
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -201,32 +231,27 @@ impl Session {
         self.home.open(place);
     }
 
-    /// Opens the tab of a terminal. If there is none for this device, it connects a new one.
+    /// Opens the tab of a device. If it is not there, this function makes it.
     ///
-    /// - `ctx`: the context of the window.
-    /// - `host`: the computer or the browser.
-    /// - `device`: the number of the device.
-    fn open_terminal(&mut self, ctx: &Context, host: &mut dyn Host, device: &str) {
-        let index = self.terminals.iter().position(|terminal| terminal.device() == device);
-        let index = index.or_else(|| {
-            let connection = host.open_terminal(ctx, self.machine.terminal_port())?;
-            self.terminals.push(Terminal::new(device, connection));
-            Some(self.terminals.len() - 1)
+    /// - `name`: the name of the tab.
+    /// - `make`: makes the tab with this name. It can be impossible.
+    fn open_tab(&mut self, name: &str, make: impl FnOnce(String) -> Option<Box<dyn DeviceTab>>) {
+        let index = self.devices.iter().position(|tab| tab.name() == name).or_else(|| {
+            self.devices.push(make(name.to_owned())?);
+            Some(self.devices.len() - 1)
         });
         if let Some(index) = index {
-            self.tab = Tab::Terminal(index);
+            self.tab = Tab::Device(index);
         }
     }
 
     /// Returns all tabs and their names.
     fn tabs(&self) -> Vec<(Tab, String)> {
-        let terminals = self.terminals.iter().enumerate();
-        let terminals = terminals.map(|(index, terminal)| {
-            (Tab::Terminal(index), format!("Terminal {}", terminal.device()))
-        });
+        let devices = self.devices.iter().enumerate();
+        let devices = devices.map(|(index, tab)| (Tab::Device(index), tab.name()));
         [(Tab::Home, "Home".into()), (Tab::Messages, "Messages".into())]
             .into_iter()
-            .chain(terminals)
+            .chain(devices)
             .collect()
     }
 
@@ -304,28 +329,24 @@ impl Session {
     ///
     /// - `ui`: the window.
     fn ask_to_end(&mut self, ui: &Ui) {
-        let answer = Modal::new(egui::Id::unique("end")).frame(Frame::popup(ui.style()).inner_margin(24)).show(ui.ctx(), |ui| {
-            ui.set_width(440.0);
-            ui.label(parts::bold("Shut down the machine", 17.0));
-            ui.label(match self.machine.is_running() {
-                true => "First, shut down the operating system with its own commands. If you end the emulator now, programs can lose data.",
-                false => "The emulator writes the data of all devices to the files, and then it ends.",
-            });
-            ui.horizontal(|ui| {
-                let look = if self.machine.is_running() { Look::Danger } else { Look::Main };
-                let is_confirmed = parts::button(ui, "End the emulator", look).clicked();
-                if is_confirmed {
-                    self.machine.command("quit");
-                }
-                // The answer of the user, if there is one.
-                let is_cancelled = parts::button(ui, "Cancel", Look::Normal).clicked();
-                (is_confirmed || is_cancelled).then_some(is_confirmed)
-            })
-            .inner
+        let (look, text) = match self.machine.is_running() {
+            true => (
+                Look::Danger,
+                "First, shut down the operating system with its own commands. If you end the emulator now, programs can lose data.",
+            ),
+            false => (
+                Look::Main,
+                "The emulator writes the data of all devices to the files, and then it ends.",
+            ),
+        };
+        let answer = parts::ask(ui, "Shut down the machine", "End the emulator", look, |ui| {
+            ui.label(text);
         });
-        let is_cancelled = answer.should_close() || answer.inner == Some(false);
-        self.is_ending = answer.inner.is_none() && !is_cancelled;
-        self.must_close &= !is_cancelled;
+        if answer == Some(true) {
+            self.machine.command("quit");
+        }
+        self.is_ending = answer.is_none();
+        self.must_close &= answer != Some(false);
     }
 }
 

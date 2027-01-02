@@ -43,7 +43,8 @@ impl App {
     /// - `configuration`: the path of the file.
     pub fn start(&mut self, ctx: &Context, configuration: &str) {
         let connection = self.host.start(ctx, configuration);
-        self.open_result(&machine_name(configuration), connection, None, Owner::Window);
+        let owner = Owner::Window(configuration.to_owned());
+        self.open_result(&machine_name(configuration), connection, None, owner);
     }
 
     /// Opens a machine, or keeps the reason why this is not possible.
@@ -86,6 +87,15 @@ impl App {
                 let connection = self.host.connect(ui.ctx(), &address);
                 self.open_result(&address, connection, token, Owner::User);
             }
+            Some(Choice::Make { path, text }) => {
+                self.error = self.host.make_machine(&path, &text).err();
+                if self.error.is_none() {
+                    self.start(ui.ctx(), &path);
+                    if let Some(session) = &mut self.session {
+                        session.add_device();
+                    }
+                }
+            }
             None => return,
         }
         ui.ctx().request_repaint();
@@ -105,6 +115,13 @@ pub fn machine_name(path: &str) -> String {
         Some(directory) if USUAL.contains(&name) => directory.to_owned(),
         _ => name.to_owned(),
     }
+}
+
+/// Returns the last part of a path.
+///
+/// - `path`: the path.
+pub(crate) fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 #[cfg(test)]

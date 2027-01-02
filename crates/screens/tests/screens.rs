@@ -3,7 +3,7 @@
 
 mod emulator;
 
-use egui::{ViewportEvent, ViewportId};
+use egui::{Role, ViewportEvent, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use emulator::Emulator;
@@ -25,12 +25,32 @@ struct Computer {
 
 impl Host for Computer {
     fn abilities(&self) -> Abilities {
-        Abilities { start_emulator: true, connect: true, choose_files: false, open_terminals: true }
+        Abilities {
+            start_emulator: true,
+            make_machine: true,
+            connect: true,
+            choose_files: false,
+            open_terminals: true,
+        }
     }
 
     fn start(&mut self, _ctx: &egui::Context, configuration: &str) -> Connection {
         self.started.borrow_mut().push(configuration.to_owned());
         Ok(Box::new(self.emulator.clone()))
+    }
+
+    fn new_machine(&self, name: &str) -> Option<String> {
+        (!name.is_empty()).then(|| format!("/new/{name}/machine.toml"))
+    }
+
+    fn make_machine(&mut self, path: &str, text: &str) -> Result<(), String> {
+        assert!(text.contains("main_storage = \"16M\""), "{text}");
+        self.started.borrow_mut().push(format!("make {path}"));
+        Ok(())
+    }
+
+    fn keep_configuration(&mut self, path: &str) -> Result<String, String> {
+        Ok(path.to_owned())
     }
 
     fn open_terminal(
@@ -164,8 +184,10 @@ impl Window {
     /// - `name`: the name of the field.
     /// - `text`: the text.
     fn type_text(&mut self, name: &str, text: &str) {
-        self.click(name);
-        self.harness.get_all_by_label(name).next().unwrap().type_text(text);
+        // The name above a field is a label with the same text.
+        self.harness.get_by_role_and_label(Role::TextInput, name).click();
+        self.draw();
+        self.harness.get_by_role_and_label(Role::TextInput, name).type_text(text);
         self.draw();
     }
 }
@@ -321,4 +343,78 @@ fn a_browser_cannot_close_its_machine() {
     };
     assert!(is_closable(Abilities { connect: true, ..Abilities::default() }));
     assert!(!is_closable(Abilities::default()));
+}
+
+#[test]
+fn a_new_machine_gets_its_disk() {
+    let mut window = Window::new(|_, _| {});
+    window.draw();
+    window.click("Make a new machine");
+    window.type_text("Name", "test");
+    window.click("Make machine");
+    window.wait("Add a device");
+    let path = "/new/test/machine.toml";
+    assert_eq!(*window.started.borrow(), [format!("make {path}"), path.to_owned()]);
+
+    // The machine has a disk 190 already.
+    window.wait("attach 191 3350 disk-191.cckd");
+    window.type_text("Volume name (optional)", "work01");
+    window.click("Add disk");
+    window.wait("disk-191.cckd");
+    let disk = window.emulator.requests("create_disk");
+    assert_eq!((&disk[0]["type"], &disk[0]["volume"]), (&"3350".into(), &"WORK01".into()));
+    window.wait("6 devices");
+    assert_eq!(window.emulator.requests("save")[0]["file"], path);
+    assert_eq!(window.emulator.take("command", "line"), ["attach 191 3350 disk-191.cckd"]);
+}
+
+#[test]
+fn a_device_goes_away_after_a_question() {
+    let mut window = Window::with_machine();
+    window.click("Disk 160");
+    window.click("Remove device");
+    window.click("Cancel");
+    window.click("Remove device");
+    window.click("Remove the device");
+    window.wait("13 devices");
+    assert_eq!(window.emulator.take("command", "line"), ["detach 160"]);
+    // The window does not know the configuration file of an emulator that it did not start.
+    assert!(window.emulator.requests("save").is_empty());
+}
+
+#[test]
+fn the_output_of_a_printer_grows() {
+    let mut window = Window::with_machine();
+    window.emulator.write("FIRST LINE\n");
+    window.click("Printer 00E");
+    window.click("Show the output");
+    window.wait("FIRST LINE");
+    window.emulator.write("\u{c}SECOND LINE\n");
+    window.wait("SECOND LINE");
+    window.type_text("Find in the output", "second");
+    assert!(window.harness.query_by_label("FIRST LINE").is_none());
+    window.click("Close");
+    window.wait("14 devices");
+}
+
+#[test]
+fn the_configuration_changes() {
+    let mut window = Window::with_machine();
+    window.click("Configuration");
+    window.wait("new thing");
+    window.type_text("CPU type", "3");
+    // The pane is visible now. The field must keep the keyboard.
+    window.harness.event(egui::Event::Text("033".into()));
+    window.draw();
+    window.type_text("Address", "127.0.0.1");
+    window.click("Change the machine");
+    window.draw();
+    let lines = window.emulator.take("command", "line");
+    assert_eq!(lines, ["cpumodel 3033", "cnslport 127.0.0.1:3270"]);
+
+    // The emulator of the test keeps the old values.
+    window.type_text("CPUs", "4");
+    window.wait("This change needs stopped CPUs");
+    window.click("Stop CPUs");
+    assert_eq!(window.emulator.take("command", "line"), ["stopall"]);
 }

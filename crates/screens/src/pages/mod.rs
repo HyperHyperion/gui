@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The pages of the tab "Home".
 
+mod add;
+mod configuration;
 mod devices;
 mod load;
 mod machine;
@@ -101,6 +103,10 @@ pub enum Place {
     Processors,
     /// A group of devices.
     Devices(Group),
+    /// The form for a new device.
+    AddDevice,
+    /// The properties of the machine.
+    Configuration,
     /// The start of an operating system.
     Load,
 }
@@ -112,6 +118,8 @@ impl Place {
             Self::Machine => Box::new(machine::MachinePage),
             Self::Processors => Box::new(processors::Processors::default()),
             Self::Devices(group) => Box::new(devices::Devices::new(group)),
+            Self::AddDevice => Box::new(add::AddDevice::new()),
+            Self::Configuration => Box::new(configuration::Configuration::default()),
             Self::Load => Box::new(load::Load::default()),
         }
     }
@@ -124,6 +132,8 @@ impl Place {
             Self::Machine => machine,
             Self::Processors => "Processors",
             Self::Devices(group) => group.name(),
+            Self::AddDevice => "Add a device",
+            Self::Configuration => "Configuration",
             Self::Load => "Load",
         }
         .to_owned()
@@ -134,6 +144,7 @@ impl Place {
         match self {
             Self::Machine => None,
             Self::Devices(group) if group != Group::All => Some(Self::Devices(Group::All)),
+            Self::AddDevice => Some(Self::Devices(Group::All)),
             _ => Some(Self::Machine),
         }
     }
@@ -142,6 +153,7 @@ impl Place {
     pub fn tree_item(self) -> Self {
         match self {
             Self::Load => Self::Machine,
+            Self::AddDevice => Self::Devices(Group::All),
             _ => self,
         }
     }

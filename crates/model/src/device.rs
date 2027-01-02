@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The devices of a machine.
 
-use gui_protocol::Device as Report;
+use gui_protocol::{Device as Report, Tape};
 
 /// The groups of devices in the tree of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -58,11 +58,6 @@ impl DeviceKind {
             Self::Other => "Other device",
         }
     }
-
-    /// Returns true if the description of the device starts with the name of a file.
-    fn has_file(self) -> bool {
-        matches!(self, Self::Disk | Self::Tape | Self::Reader | Self::Punch | Self::Printer)
-    }
 }
 
 /// The state of a device.
@@ -76,6 +71,10 @@ pub enum DeviceStatus {
     Connected,
     /// Nobody uses the terminal.
     Free,
+    /// The operator stopped the device.
+    Stopped,
+    /// The computer with the emulator cannot do an operation of the device.
+    Failed,
 }
 
 /// A device of the machine.
@@ -93,6 +92,12 @@ pub struct Device {
     pub source: String,
     /// True if the lines of this console come as events.
     pub is_window_console: bool,
+    /// The position of the tape in the drive.
+    pub tape: Option<Tape>,
+    /// The last error of the computer with the emulator.
+    pub error: Option<String>,
+    /// True if the window can show the text that the device wrote.
+    pub has_output: bool,
 }
 
 impl Device {
@@ -101,28 +106,35 @@ impl Device {
     /// - `report`: the data.
     pub(crate) fn new(report: Report) -> Self {
         let kind = DeviceKind::of(&report.class);
-        let description = report.description.trim();
-        // The options and the state come after the file, in brackets.
-        let source = if kind.has_file() {
-            description.split(" [").next().unwrap_or_default()
-        } else {
-            description
-        };
-        let source = if source == "*" { "" } else { source.trim_matches('"') };
-        let status = match (kind, source.is_empty()) {
-            (DeviceKind::Terminal, true) => DeviceStatus::Free,
-            (DeviceKind::Terminal, false) => DeviceStatus::Connected,
-            (DeviceKind::Tape | DeviceKind::Reader, true) => DeviceStatus::Empty,
+        let status = match kind {
+            _ if report.error.is_some() => DeviceStatus::Failed,
+            _ if report.stopped => DeviceStatus::Stopped,
+            DeviceKind::Terminal if report.client.is_some() => DeviceStatus::Connected,
+            DeviceKind::Terminal => DeviceStatus::Free,
+            _ if report.empty => DeviceStatus::Empty,
             _ => DeviceStatus::Ready,
         };
         Self {
             kind,
             status,
-            source: if kind == DeviceKind::Console { String::new() } else { source.to_owned() },
+            source: report.client.or(report.medium).unwrap_or_default(),
             address: report.device,
             model: report.kind,
             is_window_console: report.console,
+            tape: report.tape,
+            error: report.error,
+            has_output: report.has_output,
         }
+    }
+
+    /// Returns the kind and the number, such as `Disk 190`.
+    pub fn title(&self) -> String {
+        format!("{} {}", self.kind.name(), self.number())
+    }
+
+    /// Returns the kind and the number for the middle of a sentence, such as `disk 190`.
+    pub fn title_in_text(&self) -> String {
+        format!("{} {}", self.kind.name().to_lowercase(), self.number())
     }
 
     /// Returns the number as operators write it, such as `480`.
@@ -143,36 +155,22 @@ pub fn short_number(address: &str) -> &str {
 mod tests {
     use super::*;
 
-    /// Makes a device. `class`: its class. `description`: the text of the emulator.
-    fn device(class: &str, description: &str) -> Device {
-        Device::new(Report {
-            device: "0:0480".into(),
-            class: class.into(),
-            kind: "3420".into(),
-            description: description.into(),
-            enabled: true,
-            console: false,
-        })
-    }
-
     #[test]
-    fn the_description_gives_the_file_and_the_state() {
-        for (class, description, source, status) in [
-            ("TAPE", "*", "", DeviceStatus::Empty),
-            ("TAPE", "t.het [HET] [file 1, block 0]", "t.het", DeviceStatus::Ready),
-            (
-                "DASD",
-                "my disks/d.cckd [cu 3830] [555 cyls]",
-                "my disks/d.cckd",
-                DeviceStatus::Ready,
-            ),
-            ("PRT", "prt/prt00e.txt", "prt/prt00e.txt", DeviceStatus::Ready),
-            ("DSP", "", "", DeviceStatus::Free),
-            ("DSP", "127.0.0.1", "127.0.0.1", DeviceStatus::Connected),
-            ("CON", "*syscons prompt", "", DeviceStatus::Ready),
+    fn the_data_give_the_source_and_the_state() {
+        for (class, data, source, status) in [
+            ("TAPE", r#""empty":true"#, "", DeviceStatus::Empty),
+            ("TAPE", r#""medium":"t.het""#, "t.het", DeviceStatus::Ready),
+            ("RDR", r#""medium":"3505","empty":true"#, "3505", DeviceStatus::Empty),
+            ("PRT", r#""medium":"a.txt","stopped":true"#, "a.txt", DeviceStatus::Stopped),
+            ("PRT", r#""medium":"a.txt","error":"disk full""#, "a.txt", DeviceStatus::Failed),
+            ("DSP", r#""has_output":false"#, "", DeviceStatus::Free),
+            ("DSP", r#""client":"10.0.0.1""#, "10.0.0.1", DeviceStatus::Connected),
         ] {
-            let device = device(class, description);
-            assert_eq!((device.source.as_str(), device.status), (source, status), "{description}");
+            let text = format!(
+                r#"{{"device":"0:0480","class":"{class}","type":"x","console":false,{data}}}"#
+            );
+            let device = Device::new(serde_json::from_str(&text).unwrap());
+            assert_eq!((device.source.as_str(), device.status), (source, status), "{data}");
         }
     }
 

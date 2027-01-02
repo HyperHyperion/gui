@@ -6,7 +6,6 @@ use crate::parts::{self, Look};
 use crate::session::{Destination, Scope};
 use crate::theme::Theme;
 use egui::{Grid, RichText, Ui, vec2};
-use serde_json::Value;
 
 /// The page of the complete machine.
 pub struct MachinePage;
@@ -29,18 +28,13 @@ impl Page for MachinePage {
             path(ui, scope);
             ui.add_space(8.0);
             let machine = &*scope.machine;
-            let property =
-                |section: &str, name: &str| match machine.properties.get(section)?.get(name)? {
-                    Value::String(text) => Some(text.clone()),
-                    value => Some(value.to_string()),
-                };
             let architecture = machine.cpus.first().map(|cpu| cpu.architecture.clone());
             let facts = [
                 ("Architecture", architecture),
                 ("CPUs", Some(machine.cpus.len().to_string())),
-                ("Main storage", property("machine", "main_storage")),
+                ("Main storage", machine.property("machine.main_storage")),
                 ("Devices", Some(machine.devices.len().to_string())),
-                ("Terminal port", property("console", "port")),
+                ("Terminal port", Some(machine.terminal_port().to_string())),
                 ("Speed", Some(format!("{:.1} MIPS", machine.mips()))),
             ];
             Grid::new("facts").num_columns(2).spacing(vec2(40.0, 12.0)).show(ui, |ui| {

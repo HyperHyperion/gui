@@ -7,12 +7,15 @@
 
 mod cpu;
 mod device;
+mod job;
 mod log;
 mod machine;
+mod printout;
 mod prompt;
 
 pub use cpu::{Cpu, CpuState};
 pub use device::{Device, DeviceKind, DeviceStatus, short_number};
 pub use log::{Line, LineKind, Log};
-pub use machine::Machine;
+pub use machine::{Machine, quoted};
+pub use printout::{PrintLine, Printout};
 pub use prompt::{Prompt, Prompts};

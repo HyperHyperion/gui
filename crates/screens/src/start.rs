@@ -4,6 +4,7 @@
 use crate::file_field::FileField;
 use crate::host::Host;
 use crate::icon;
+use crate::new_machine::{Answer, NewMachine};
 use crate::parts::{self, Look};
 use crate::theme::{Font, Theme};
 use egui::{
@@ -14,6 +15,13 @@ use egui::{
 pub enum Choice {
     /// Starts a machine from the configuration file with this path.
     Start(String),
+    /// Makes a new machine and starts it.
+    Make {
+        /// The path of the configuration file.
+        path: String,
+        /// The configuration.
+        text: String,
+    },
     /// Connects to an emulator that runs.
     Connect {
         /// The host and the port.
@@ -28,6 +36,8 @@ pub struct Start {
     configuration: FileField,
     address: String,
     token: String,
+    /// The form for a new machine, if it is open.
+    form: Option<NewMachine>,
 }
 
 impl Default for Start {
@@ -36,6 +46,7 @@ impl Default for Start {
             configuration: FileField::default(),
             address: "localhost:4000".into(),
             token: String::new(),
+            form: None,
         }
     }
 }
@@ -52,6 +63,16 @@ impl Start {
         host: &mut dyn Host,
         error: Option<&str>,
     ) -> Option<Choice> {
+        if let Some(form) = &mut self.form {
+            return match form.show(ui, host, error)? {
+                Answer::Make { path, text } => Some(Choice::Make { path, text }),
+                Answer::Cancel => {
+                    self.form = None;
+                    ui.ctx().request_repaint();
+                    None
+                }
+            };
+        }
         let theme = Theme::of(ui);
         Panel::top("banner").exact_size(192.0).frame(Frame::new().fill(theme.background)).show(
             ui,
@@ -140,6 +161,12 @@ impl Start {
         ui.label(
             RichText::new("You can also start your Hyperion configuration files.").color(muted),
         );
+        if host.abilities().make_machine
+            && parts::button(ui, "Make a new machine", Look::Normal).clicked()
+        {
+            self.form = Some(NewMachine::default());
+            ui.ctx().request_repaint();
+        }
         choice
     }
 

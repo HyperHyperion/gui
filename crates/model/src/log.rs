@@ -58,6 +58,8 @@ impl Log {
             EventKind::Message | EventKind::Ended | EventKind::Other => LineKind::Emulator,
             // The text of these events only tells that a console needs the operator.
             EventKind::Asked | EventKind::Rang => return,
+            // The tables of the window show these changes.
+            EventKind::Device | EventKind::Cpu => return,
         };
         for text in event.text.lines() {
             self.add(Line { time: event.time, kind, text: text.trim_end().to_owned() });

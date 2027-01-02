@@ -9,6 +9,9 @@ use std::fmt;
 /// The version of the protocol that this client uses.
 const VERSION: u32 = 1;
 
+/// The largest number of bytes of a printer that one answer can contain.
+const OUTPUT_LIMIT: u32 = 256 * 1024;
+
 /// A function of the emulator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -38,6 +41,40 @@ pub enum Request {
     Devices,
     /// Asks for the properties of the configuration.
     Properties,
+    /// Asks for the rules for a change of each property.
+    PropertyRules,
+    /// Writes the configuration to a file.
+    Save {
+        /// The file. Its extension selects the format.
+        file: String,
+        /// True to replace a file.
+        replace: bool,
+    },
+    /// Makes the file of an empty disk.
+    CreateDisk {
+        /// The new file.
+        file: String,
+        /// The type with the size, such as `3390-3`.
+        kind: String,
+        /// The name of the volume. It can be empty.
+        volume: String,
+        /// True to compress the data.
+        compress: bool,
+    },
+    /// Makes the file of an empty tape.
+    CreateTape {
+        /// The new file. Its extension selects the format.
+        file: String,
+        /// The name of the tape. It can be empty.
+        name: String,
+    },
+    /// Asks for a part of the text that a printer wrote.
+    Output {
+        /// The device, such as `0:000E`.
+        device: String,
+        /// The number of bytes before the part.
+        offset: u64,
+    },
     /// Types a line on a console of the machine.
     Type {
         /// The device, such as `0:0009`.
@@ -66,6 +103,22 @@ impl Request {
             Self::Registers { cpu } => ("registers", json!({"cpu": cpu})),
             Self::Devices => ("devices", json!({})),
             Self::Properties => ("properties", json!({})),
+            Self::PropertyRules => ("property_rules", json!({})),
+            Self::Save { file, replace } => ("save", json!({"file": file, "replace": replace})),
+            Self::CreateDisk { file, kind, volume, compress } => {
+                let compress = if *compress { "zlib" } else { "none" };
+                let mut params = json!({"file": file, "type": kind, "compress": compress});
+                add_text(&mut params, "volume", volume);
+                ("create_disk", params)
+            }
+            Self::CreateTape { file, name } => {
+                let mut params = json!({"file": file});
+                add_text(&mut params, "name", name);
+                ("create_tape", params)
+            }
+            Self::Output { device, offset } => {
+                ("output", json!({"device": device, "offset": offset, "limit": OUTPUT_LIMIT}))
+            }
             Self::Type { device, text } => ("type", json!({"device": device, "text": text})),
             Self::Send { text, urgent } => ("send", json!({"text": text, "urgent": urgent})),
         }
@@ -97,7 +150,14 @@ impl Request {
             Self::Registers { .. } => read(result, |r| Reply::Registers(Box::new(r))),
             Self::Devices => read(result, Reply::Devices),
             Self::Properties => read(result, Reply::Properties),
-            Self::Subscribe { .. } | Self::Type { .. } | Self::Send { .. } => Ok(Reply::Done),
+            Self::PropertyRules => read(result, Reply::PropertyRules),
+            Self::Output { .. } => read(result, Reply::Output),
+            Self::Save { .. } => read(result, |saved: Saved| Reply::Lines(saved.notes)),
+            Self::Subscribe { .. }
+            | Self::CreateDisk { .. }
+            | Self::CreateTape { .. }
+            | Self::Type { .. }
+            | Self::Send { .. } => Ok(Reply::Done),
         }
     }
 
@@ -131,6 +191,49 @@ pub enum Reply {
     Devices(Vec<Device>),
     /// The properties of the configuration.
     Properties(Properties),
+    /// The rules for a change of each property.
+    PropertyRules(Vec<PropertyRule>),
+    /// A part of the text that a printer wrote.
+    Output(Output),
+}
+
+/// Adds a parameter if its text is not empty.
+///
+/// - `params`: the JSON object.
+/// - `name`: the name of the parameter.
+/// - `text`: the text.
+fn add_text(params: &mut Value, name: &str, text: &str) {
+    if !text.is_empty() {
+        params[name] = text.into();
+    }
+}
+
+/// The answer after the emulator wrote the configuration.
+#[derive(Deserialize)]
+struct Saved {
+    notes: Vec<String>,
+}
+
+/// How to change a property of the configuration.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct PropertyRule {
+    /// The section and the name, such as `machine.cpus`.
+    pub property: String,
+    /// The operator command that changes it.
+    pub command: String,
+    /// True if the command operates only while all CPUs are stopped.
+    pub needs_stopped_cpus: bool,
+}
+
+/// A part of the text that a printer wrote.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Output {
+    /// The text. Each byte of the file is one character.
+    pub text: String,
+    /// The number of bytes before the next part.
+    pub next: u64,
+    /// The number of bytes in the file.
+    pub size: u64,
 }
 
 /// The sections of the configuration, and the properties in each section.
@@ -187,12 +290,36 @@ pub struct Device {
     /// The type, such as `3350`.
     #[serde(rename = "type")]
     pub kind: String,
-    /// The file or the client, and the state, in one text.
-    pub description: String,
-    /// True if the channel can use the device.
-    pub enabled: bool,
     /// True if the lines of this console come as events.
     pub console: bool,
+    /// The file, the address of a socket, or the program that the device uses.
+    pub medium: Option<String>,
+    /// The address of the person at a terminal.
+    pub client: Option<String>,
+    /// The tape in a drive.
+    pub tape: Option<Tape>,
+    /// The last error of the computer with the emulator.
+    pub error: Option<String>,
+    /// True if the operator stopped the device.
+    #[serde(default)]
+    pub stopped: bool,
+    /// True for a reader without cards and for a drive without a tape.
+    #[serde(default)]
+    pub empty: bool,
+    /// True if [`Request::Output`] can read the text of the device.
+    #[serde(default)]
+    pub has_output: bool,
+}
+
+/// The position of a tape in its drive.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Tape {
+    /// True if programs cannot write on the tape.
+    pub protected: bool,
+    /// The number of the file at the head. The first one is 1.
+    pub file: u64,
+    /// The number of blocks before the head.
+    pub block: u64,
 }
 
 /// The type of an [`Event`].
@@ -213,6 +340,10 @@ pub enum EventKind {
     Rang,
     /// A CPU cannot continue.
     Halted,
+    /// A device changed, or it is new, or it is not there now.
+    Device,
+    /// A CPU changed.
+    Cpu,
     /// The system ended.
     Ended,
     /// An event of a newer emulator.
@@ -307,7 +438,7 @@ mod tests {
     #[test]
     fn results_have_types() {
         let text = r#"{"id":3,"result":[{"device":"0:0480","class":"TAPE","type":"3420",
-            "description":"*","enabled":true,"console":false,"new member":1}]}"#;
+            "enabled":true,"console":false,"empty":true,"new member":1}]}"#;
         let Ok(Reply::Devices(devices)) = read(&Request::Devices, text) else { panic!() };
         assert_eq!(devices[0].kind, "3420");
         let request = Request::Type { device: "0:0009".into(), text: String::new() };
