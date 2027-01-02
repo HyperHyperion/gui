@@ -7,4 +7,8 @@
 
 This repository is for the graphical interface of the [HyperHyperion](https://github.com/HyperHyperion/core) mainframe emulator.
 
-**The work has not started, and there is no code here yet.** The interface will connect to the emulator through a control interface, which is also planned. The command-line program will be in the [core](https://github.com/HyperHyperion/core) repository.
+**The work has not started, and there is no code here yet.** The interface will operate the emulator from a window, with a built-in terminal. The emulator and its command-line program are in the [core](https://github.com/HyperHyperion/core) repository.
+
+## License
+
+The GUI is available under the [AGPL-3.0-only](LICENSE) license. A [commercial license](COMMERCIAL.md) is also available. The emulator has a different license. For the rules, refer to [Licensing details](docs/LICENSING.md).
