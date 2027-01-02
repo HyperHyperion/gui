@@ -5,22 +5,16 @@
 Usage: package_web.py DIRECTORY
 
 The directory is the one for the command `httproot` of the emulator. The program needs the target
-`wasm32-unknown-unknown` of Rust, and `wasm-bindgen` in the version of `Cargo.lock`.
+`wasm32-unknown-unknown` of Rust, `wasm-bindgen` in the version of `Cargo.lock`, and `cargo-about`.
 """
 
-import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from notices import ROOT, metadata, run, write_notices
+
 TARGET = "wasm32-unknown-unknown"
-
-
-def run(*command):
-    """Run a command in the repository. command: the program and its arguments."""
-    subprocess.run(command, check=True, cwd=ROOT)
 
 
 def package(directory):
@@ -29,15 +23,10 @@ def package(directory):
     directory: receives the files. The function makes it if it does not exist.
     """
     run("cargo", "build", "--locked", "-p", "gui-web", "--profile", "web", "--target", TARGET)
-    metadata = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-        check=True, capture_output=True, text=True, cwd=ROOT,
-    )
-    target = Path(json.loads(metadata.stdout)["target_directory"])
-    program = target / TARGET / "web" / "gui_web.wasm"
+    program = Path(metadata()["target_directory"]) / TARGET / "web" / "gui_web.wasm"
     shutil.copytree(ROOT / "crates/web/site", directory, dirs_exist_ok=True)
     run("wasm-bindgen", "--target", "web", "--no-typescript", "--remove-name-section", "--out-dir", str(directory), str(program))
-    shutil.copy(ROOT / "LICENSE", directory / "LICENSE.txt")
+    write_notices("web", TARGET, directory)
 
 
 if __name__ == "__main__":
