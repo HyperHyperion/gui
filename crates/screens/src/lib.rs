@@ -6,15 +6,19 @@
 //! and a browser show the same screens.
 
 mod app;
+mod device_tab;
 mod file_field;
 mod home;
 mod host;
 mod icon;
 mod messages;
+mod new_machine;
 mod pages;
 mod parts;
+mod printer;
 mod session;
 mod start;
+mod task;
 mod terminal;
 mod theme;
 

@@ -19,7 +19,11 @@ A crate that operates in a browser must not use files, processes, sockets, threa
 
 `gui_protocol::Client` sends requests and returns immediately. It gets its connection through the trait `Transport`, which carries JSON texts. `gui_link::Link` is the transport of the desktop program.
 
-`gui_model::Machine` owns the client. Call `Machine::update` before you draw. It reads the new messages, and asks for the CPUs and the devices each second, because the control interface has no events for their changes.
+`gui_model::Machine` owns the client. Call `Machine::update` before you draw. It reads the new messages, and asks for the CPUs and the devices each second, because the speed has no events. After an event for a device or a CPU, it asks immediately.
+
+Some tasks need more than one request. For example, a new disk needs a file, the command `attach`, and a new configuration file. `Machine::start_job` does such requests in their sequence, and stops at the first error. In the screens, the type `Task` starts the job and shows its error.
+
+`Machine::watch_printer` selects the printer whose text the model reads. The model reads only the new part of the file.
 
 The model finds requests of MVS in the lines of its console:
 
@@ -37,6 +41,10 @@ Each page of the tab "Home" implements the trait `Page`. To add a page:
 
 1. Write a type that implements `Page` in `crates/screens/src/pages`.
 2. Add its address to the enum `Place`.
+
+A tab that belongs to one device, such as a terminal or the output of a printer, implements the trait `DeviceTab`.
+
+The page "Configuration" gets its properties from the emulator. Thus it also shows the properties of a newer emulator. The table `NAMES` in `configuration.rs` gives them better names.
 
 The parts that the pages share, such as buttons, fields and tables, are in `parts.rs`. The colors are in `theme.rs`. Use text or an icon together with each color that has a meaning.
 

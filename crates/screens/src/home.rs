@@ -67,6 +67,10 @@ impl Home {
                         item(ui, group.icon(), Place::Devices(group), depth, Some(count));
                     }
                 }
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+                item(ui, Icon::Settings, Place::Configuration, 0, None);
             });
         });
     }

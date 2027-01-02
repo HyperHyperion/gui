@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The machine and the conversation with its emulator.
 
+use crate::job::Job;
+use crate::printout::Printout;
 use crate::{Cpu, CpuState, Device, DeviceKind, Line, LineKind, Log, Prompts};
 use gui_protocol::{
-    Client, Error, Event, EventKind, Message, Properties, Registers, Reply, Request,
+    Client, Error, Event, EventKind, Message, Properties, PropertyRule, Registers, Reply, Request,
 };
+use serde_json::Value;
+use std::collections::HashMap;
 use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The time between two questions for the CPUs and the devices. No event tells their changes.
@@ -27,6 +31,13 @@ pub struct Machine {
     pub registers: Option<(u16, Registers)>,
     /// The reason why the connection ended. It is empty if the emulator ended normally.
     pub closed: Option<String>,
+    /// The rules for a change of each property.
+    pub rules: Vec<PropertyRule>,
+    job: Job,
+    /// The text of the printers, by the address of the device.
+    printouts: HashMap<String, Printout>,
+    /// The printer whose text a window shows.
+    watched_printer: Option<String>,
     /// The CPU whose registers a window shows.
     watched: Option<u16>,
     asked_at: Option<Instant>,
@@ -41,6 +52,7 @@ impl Machine {
         client.send(Request::Hello { token });
         client.send(Request::Subscribe { after: 0 });
         client.send(Request::Properties);
+        client.send(Request::PropertyRules);
         Self {
             client,
             log: Log::default(),
@@ -50,6 +62,10 @@ impl Machine {
             properties: Properties::new(),
             registers: None,
             closed: None,
+            rules: Vec::new(),
+            job: Job::default(),
+            printouts: HashMap::new(),
+            watched_printer: None,
             watched: None,
             asked_at: None,
         }
@@ -78,11 +94,21 @@ impl Machine {
 
     /// Asks for the state of the CPUs and the devices, and for the registers that a window shows.
     fn ask(&mut self) {
-        for request in [Request::Cpus, Request::Devices] {
+        // The CPUs are last. Thus the devices are known if the CPUs are known.
+        for request in [Request::Devices, Request::Cpus] {
             self.ask_one_time(request);
         }
         if let Some(cpu) = self.watched {
             self.ask_one_time(Request::Registers { cpu });
+        }
+        self.ask_for_output();
+    }
+
+    /// Asks for the next text of the printer that a window shows.
+    fn ask_for_output(&mut self) {
+        if let Some(device) = self.watched_printer.clone() {
+            let offset = self.printouts.get(&device).map_or(0, Printout::offset);
+            self.ask_one_time(Request::Output { device, offset });
         }
     }
 
@@ -103,13 +129,20 @@ impl Machine {
     fn read(&mut self, message: Message, now: Instant) {
         match message {
             Message::Event(event) => self.read_event(&event),
-            Message::Reply(request, Ok(reply)) => self.read_reply(&request, reply, now),
-            Message::Reply(_, Err(Error { message, .. })) => self.write(LineKind::Error, &message),
+            Message::Reply(request, Ok(reply)) => {
+                self.read_reply(&request, reply, now);
+                self.continue_job(&request, None);
+            }
+            Message::Reply(request, Err(Error { message, .. })) => {
+                self.write(LineKind::Error, &message);
+                self.continue_job(&request, Some(&message));
+            }
             Message::Lost(count) => {
                 self.write(LineKind::Error, &format!("{count} messages are not in this list"));
             }
             Message::Closed(reason) => {
                 reason.lines().for_each(|line| self.write(LineKind::Error, line));
+                self.job.stop("The connection to the emulator ended");
                 self.closed = Some(reason);
                 self.prompts.clear();
             }
@@ -125,7 +158,7 @@ impl Machine {
             EventKind::Printed | EventKind::System => {
                 event.text.lines().for_each(|line| self.prompts.read(line));
             }
-            EventKind::Halted => self.ask(),
+            EventKind::Halted | EventKind::Device | EventKind::Cpu => self.ask(),
             _ => {}
         }
     }
@@ -140,8 +173,9 @@ impl Machine {
             Reply::Done | Reply::Hello(_) => {}
             Reply::Lines(lines) => {
                 lines.iter().for_each(|line| self.write(LineKind::Emulator, line));
-                // Most commands change a device or a CPU.
+                // Most commands change a device, a CPU or a property.
                 self.ask();
+                self.ask_one_time(Request::Properties);
             }
             Reply::Cpus(reports) => {
                 let cpus = reports.into_iter().map(|report| {
@@ -163,6 +197,13 @@ impl Machine {
                 }
             }
             Reply::Properties(properties) => self.properties = properties,
+            Reply::PropertyRules(rules) => self.rules = rules,
+            Reply::Output(part) => {
+                let Request::Output { device, .. } = request else { return };
+                if self.printouts.entry(device.clone()).or_default().add(&part) {
+                    self.ask_for_output();
+                }
+            }
         }
     }
 
@@ -185,6 +226,62 @@ impl Machine {
             self.prompts.clear();
         }
         self.client.send(Request::Command { line: line.to_owned() });
+    }
+
+    /// Starts requests that depend on each other, such as the commands that make a disk and attach
+    /// it. The first error ends the job. A new job replaces the last one.
+    ///
+    /// - `requests`: the requests.
+    pub fn start_job(&mut self, requests: Vec<Request>) {
+        let first = self.job.start(requests);
+        self.send_for_job(first);
+    }
+
+    /// Returns true if the job did not end.
+    pub fn is_busy(&self) -> bool {
+        self.job.is_active()
+    }
+
+    /// Returns the result of the job one time after its end.
+    pub fn take_job_result(&mut self) -> Option<Result<(), String>> {
+        self.job.take_result()
+    }
+
+    /// Gives an answer to the job, and sends its next request.
+    ///
+    /// - `request`: the request of the answer.
+    /// - `error`: the reason if the request was not successful.
+    fn continue_job(&mut self, request: &Request, error: Option<&str>) {
+        let next = self.job.answer(request, error);
+        self.send_for_job(next);
+    }
+
+    /// Sends a request of the job. The log shows its command.
+    ///
+    /// - `request`: the request, or `None` at the end of the job.
+    fn send_for_job(&mut self, request: Option<Request>) {
+        match request {
+            Some(Request::Command { line }) => self.command(&line),
+            Some(request) => self.client.send(request),
+            None => {}
+        }
+    }
+
+    /// Selects the printer whose text comes into [`Machine::printout`] at intervals.
+    ///
+    /// - `device`: the address of the device, or `None` if no window shows a printer.
+    pub fn watch_printer(&mut self, device: Option<&str>) {
+        if self.watched_printer.as_deref() != device {
+            self.watched_printer = device.map(str::to_owned);
+            self.ask_for_output();
+        }
+    }
+
+    /// Returns the text of a printer, as far as it is known.
+    ///
+    /// - `device`: the address of the device.
+    pub fn printout(&self, device: &str) -> Option<&Printout> {
+        self.printouts.get(device)
     }
 
     /// Sends a line to the operating system: to its console, or to the service processor if the
@@ -211,12 +308,22 @@ impl Machine {
         self.command(&format!("devinit {} {}", crate::short_number(device), quoted(file)));
     }
 
+    /// Returns the text of a property of the configuration, or `None` if it has no value.
+    ///
+    /// - `name`: the section and the name, such as `machine.cpus`.
+    pub fn property(&self, name: &str) -> Option<String> {
+        let (section, name) = name.split_once('.')?;
+        match self.properties.get(section)?.get(name)? {
+            Value::String(text) => Some(text.clone()),
+            value => Some(value.to_string()),
+        }
+    }
+
     /// Returns the TCP port for the terminals.
     pub fn terminal_port(&self) -> u16 {
         /// The port of the emulator if the configuration has none.
         const USUAL: u16 = 3270;
-        let port = self.properties.get("console").and_then(|console| console.get("port"));
-        port.and_then(|port| u16::try_from(port.as_u64()?).ok()).unwrap_or(USUAL)
+        self.property("console.port").and_then(|port| port.parse().ok()).unwrap_or(USUAL)
     }
 
     /// Selects the CPU whose registers come into [`Machine::registers`] at intervals.
@@ -265,7 +372,7 @@ impl Machine {
 /// Returns a file name for a command. A name with a space needs quotation marks.
 ///
 /// - `file`: the name.
-fn quoted(file: &str) -> String {
+pub fn quoted(file: &str) -> String {
     let file = file.trim();
     if file.contains(char::is_whitespace) { format!("\"{file}\"") } else { file.to_owned() }
 }

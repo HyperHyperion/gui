@@ -27,7 +27,7 @@ impl Emulator {
         let (sender, requests) = channel();
         let (input, mut output) = (stream.try_clone().unwrap(), stream.try_clone().unwrap());
         thread::spawn(move || {
-            let mut tape = "*".to_owned();
+            let mut tape = None;
             for line in BufReader::new(input).lines().map_while(Result::ok) {
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
@@ -36,15 +36,15 @@ impl Emulator {
                     "cpus" => json!([{"cpu": 0, "architecture": "S/370", "started": true,
                         "instructions": 0, "psw": "000A000000000AAA"}]),
                     "devices" => json!([
-                        {"device": "0:0009", "class": "CON", "type": "3215-C", "enabled": true,
-                         "description": "*syscons", "console": true},
-                        {"device": "0:0480", "class": "TAPE", "type": "3420", "enabled": true,
-                         "description": tape, "console": false}]),
+                        {"device": "0:0009", "class": "CON", "type": "3215-C", "console": true},
+                        {"device": "0:0480", "class": "TAPE", "type": "3420", "console": false,
+                         "medium": tape, "empty": tape.is_none()}]),
                     "properties" => json!({"machine": {"cpus": 1}}),
+                    "property_rules" => json!([]),
                     "command" => {
                         let line = params["line"].as_str().unwrap();
                         if let Some(file) = line.strip_prefix("devinit 480 ") {
-                            tape = file.to_owned();
+                            tape = Some(file.trim_matches('"').to_owned());
                         }
                         json!(["done"])
                     }

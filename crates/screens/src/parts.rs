@@ -6,6 +6,7 @@ use crate::theme::{Font, Theme};
 use egui::{
     Align, Button, Color32, CornerRadius, FontId, Frame, Layout, Margin, Panel, Rect, Response,
 };
+use egui::{ComboBox, Modal};
 use egui::{RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
 
@@ -75,7 +76,24 @@ pub fn buttons_width(ui: &Ui, texts: &[&str]) -> f32 {
 /// - `label`: the name for a screen reader. It is also the hint in an empty field.
 /// - `width`: the width.
 pub fn field(ui: &mut Ui, text: &mut String, label: &str, width: f32) -> Response {
-    edit(ui, text, label, label, Margin::symmetric(10, 0), width)
+    field_with_hint(ui, text, label, label, width)
+}
+
+/// Shows a field for one line of text with a hint.
+///
+/// - `ui`: the part of the window.
+/// - `text`: the text.
+/// - `label`: the name for a screen reader.
+/// - `hint`: the text in an empty field.
+/// - `width`: the width.
+pub fn field_with_hint(
+    ui: &mut Ui,
+    text: &mut String,
+    label: &str,
+    hint: &str,
+    width: f32,
+) -> Response {
+    edit(ui, text, label, hint, Margin::symmetric(10, 0), width)
 }
 
 /// Shows a field for one line of text, with all its properties.
@@ -133,6 +151,95 @@ pub fn named_field(ui: &mut Ui, text: &mut String, label: &str, width: f32) -> R
         edit(ui, text, label, "", Margin::symmetric(10, 0), width)
     })
     .inner
+}
+
+/// Shows a list with a name above it. The user selects one of its texts.
+///
+/// - `ui`: the part of the window. The list uses its full width.
+/// - `label`: the name.
+/// - `selected`: the index of the selected text.
+/// - `texts`: the texts.
+pub fn named_choice(ui: &mut Ui, label: &str, selected: &mut usize, texts: &[String]) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.label(bold(label, 14.0));
+        ui.spacing_mut().interact_size.y = HEIGHT;
+        let text = texts.get(*selected).cloned().unwrap_or_default();
+        let list = ComboBox::from_id_salt(label)
+            .width(ui.available_width())
+            .selected_text(RichText::new(&text).size(14.0));
+        let list = list.show_ui(ui, |ui| {
+            for (index, text) in texts.iter().enumerate() {
+                ui.selectable_value(selected, index, text);
+            }
+        });
+        list.response.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::ComboBox, true, label);
+            info.current_text_value = Some(text.clone());
+            info
+        });
+    });
+}
+
+/// Shows two columns with the same width.
+///
+/// - `ui`: the part of the window.
+/// - `contents`: adds the contents of the left column and of the right column.
+pub fn pair(ui: &mut Ui, contents: impl FnOnce(&mut Ui, &mut Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 20.0;
+        ui.columns_const(|[left, right]| contents(left, right));
+    });
+}
+
+/// Shows a field for a choice, and a description below it.
+///
+/// - `ui`: the part of the window.
+/// - `about`: the description.
+/// - `field`: adds the field.
+pub fn explained<R>(ui: &mut Ui, about: &str, field: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let result = field(ui);
+        let muted = Theme::of(ui).muted;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
+            ui.label(RichText::new(about).size(14.0).color(muted));
+        });
+        result
+    })
+    .inner
+}
+
+/// Shows a window that asks the user before a task. The result is the answer: true for the task,
+/// and false if the user does not want it.
+///
+/// - `ui`: the window.
+/// - `title`: the heading.
+/// - `action`: the text of the button that starts the task.
+/// - `look`: the appearance of this button.
+/// - `contents`: tells the user what the task does.
+pub fn ask(
+    ui: &Ui,
+    title: &str,
+    action: &str,
+    look: Look,
+    contents: impl FnOnce(&mut Ui),
+) -> Option<bool> {
+    let frame = Frame::popup(ui.style()).inner_margin(24);
+    let window = Modal::new(egui::Id::unique("ask")).frame(frame).show(ui.ctx(), |ui| {
+        ui.set_width(440.0);
+        ui.label(bold(title, 17.0));
+        contents(ui);
+        ui.horizontal(|ui| {
+            let is_confirmed = button(ui, action, look).clicked();
+            let is_cancelled = button(ui, "Cancel", Look::Normal).clicked();
+            (is_confirmed || is_cancelled).then_some(is_confirmed)
+        })
+        .inner
+    });
+    window.inner.or(window.should_close().then_some(false))
 }
 
 /// Shows the field that searches or filters a list.
@@ -294,7 +401,12 @@ pub fn pane<R>(ui: &mut Ui, title: RichText, contents: impl FnOnce(&mut Ui) -> R
 /// - `contents`: adds the contents.
 pub fn body<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     let frame = Frame::new().fill(Theme::of(ui).background).inner_margin(Margin::symmetric(24, 14));
-    egui::CentralPanel::default().frame(frame).show(ui, contents).inner
+    // Without its own identifier, a field loses the keyboard when the pane comes or goes.
+    let builder = egui::UiBuilder::new().scope_id(egui::Id::unique("body"));
+    ui.scope_builder(builder, |ui| {
+        egui::CentralPanel::default().frame(frame).show(ui, contents).inner
+    })
+    .inner
 }
 
 /// A table whose rows the user can select.
