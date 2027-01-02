@@ -13,6 +13,7 @@ egui.workspace = true
 egui_extras.workspace = true
 gui-model.workspace = true
 gui-protocol.workspace = true
+openpcomm-core.workspace = true
 serde_json.workspace = true
 web-time.workspace = true
 

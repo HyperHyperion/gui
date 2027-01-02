@@ -49,7 +49,7 @@ impl Home {
         let frame =
             Frame::new().fill(Theme::of(ui).background).inner_margin(Margin::symmetric(10, 14));
         let selected = self.place.tree_item();
-        Panel::left("tree").exact_size(248.0).resizable(false).frame(frame).show(ui, |ui| {
+        Panel::left("tree").exact_size(264.0).resizable(false).frame(frame).show(ui, |ui| {
             ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let mut item = |ui: &mut Ui, icon, place: Place, depth, count| {

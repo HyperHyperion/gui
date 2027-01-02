@@ -15,6 +15,7 @@ mod pages;
 mod parts;
 mod session;
 mod start;
+mod terminal;
 mod theme;
 
 pub use app::{App, machine_name};

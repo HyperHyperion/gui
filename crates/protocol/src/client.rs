@@ -5,34 +5,35 @@ use crate::protocol::{Error, Event, Incoming, Reply, Request};
 use serde::Deserialize;
 use std::collections::HashMap;
 
-/// Carries the messages of the protocol. Each message is one line of JSON.
+/// Carries messages. A message of the protocol is one line of JSON, without a line end. For a
+/// terminal, a message is a block of bytes.
 ///
 /// The functions must not wait. A transport can use threads, or the events of a browser.
-pub trait Transport {
+pub trait Transport<T = String> {
     /// Sends a message. If this is not possible, [`Signal::Closed`] tells it later.
     ///
-    /// - `message`: the JSON text, without a line end.
-    fn send(&mut self, message: String);
+    /// - `message`: the message.
+    fn send(&mut self, message: T);
 
     /// Returns the next thing that came from the emulator, or `None` if there is nothing now.
-    fn receive(&mut self) -> Option<Signal>;
+    fn receive(&mut self) -> Option<Signal<T>>;
 }
 
-impl Transport for Box<dyn Transport> {
-    fn send(&mut self, message: String) {
+impl<T> Transport<T> for Box<dyn Transport<T>> {
+    fn send(&mut self, message: T) {
         (**self).send(message);
     }
 
-    fn receive(&mut self) -> Option<Signal> {
+    fn receive(&mut self) -> Option<Signal<T>> {
         (**self).receive()
     }
 }
 
 /// Something that comes from a [`Transport`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Signal {
-    /// A message of the emulator, as JSON text.
-    Message(String),
+pub enum Signal<T = String> {
+    /// A message from the other side.
+    Message(T),
     /// The connection ended. This is the last signal. The text is empty if there is no reason.
     Closed(String),
 }

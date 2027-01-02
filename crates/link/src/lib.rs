@@ -26,14 +26,52 @@ struct Streams {
     reason: Box<dyn FnOnce() -> String + Send>,
 }
 
-/// Writes lines until the link goes away. Then the output closes, and the emulator sees this.
+/// A message that a [`Link`] carries.
+pub trait Unit: Sized + Send + 'static {
+    /// Reads the next message. The result is `None` at the end of the data.
+    ///
+    /// - `input`: the data.
+    fn read(input: &mut impl BufRead) -> io::Result<Option<Self>>;
+
+    /// Writes the message.
+    ///
+    /// - `output`: the connection.
+    fn write(self, output: &mut impl Write) -> io::Result<()>;
+}
+
+/// One line of text.
+impl Unit for String {
+    fn read(input: &mut impl BufRead) -> io::Result<Option<Self>> {
+        input.lines().next().transpose()
+    }
+
+    fn write(mut self, output: &mut impl Write) -> io::Result<()> {
+        // The line and its end go out together, and thus in one packet.
+        self.push('\n');
+        output.write_all(self.as_bytes())
+    }
+}
+
+/// The bytes that came together.
+impl Unit for Vec<u8> {
+    fn read(input: &mut impl BufRead) -> io::Result<Option<Self>> {
+        let data = input.fill_buf()?.to_vec();
+        input.consume(data.len());
+        Ok((!data.is_empty()).then_some(data))
+    }
+
+    fn write(self, output: &mut impl Write) -> io::Result<()> {
+        output.write_all(&self)
+    }
+}
+
+/// Writes messages until the link goes away. Then the output closes, and the emulator sees this.
 ///
 /// - `output`: the data for the emulator.
-/// - `lines`: the lines.
-fn write(mut output: impl Write, lines: Receiver<String>) {
-    for mut line in lines {
-        line.push('\n');
-        if output.write_all(line.as_bytes()).and_then(|()| output.flush()).is_err() {
+/// - `messages`: the messages.
+fn write(mut output: impl Write, messages: Receiver<impl Unit>) {
+    for message in messages {
+        if message.write(&mut output).and_then(|()| output.flush()).is_err() {
             break;
         }
     }
@@ -42,12 +80,12 @@ fn write(mut output: impl Write, lines: Receiver<String>) {
 /// A connection that uses one thread for each direction. Thus the window never waits.
 ///
 /// The connection ends when this object goes away.
-pub struct Link {
-    lines: Sender<String>,
-    signals: Receiver<Signal>,
+pub struct Link<T = String> {
+    messages: Sender<T>,
+    signals: Receiver<Signal<T>>,
 }
 
-impl Link {
+impl<T: Unit> Link<T> {
     /// Makes a link. A new thread opens the connection, because this can need some seconds.
     ///
     /// - `open`: opens the connection.
@@ -57,14 +95,15 @@ impl Link {
         open: impl FnOnce() -> io::Result<Streams> + Send + 'static,
         wake: impl Fn() + Send + 'static,
     ) -> Self {
-        let (lines, to_write) = channel();
+        let (messages, to_write) = channel();
         let (sender, signals) = channel();
         thread::spawn(move || {
             let reason = match open() {
                 Ok(Streams { input, output, reason }) => {
                     thread::spawn(move || write(output, to_write));
-                    for line in BufReader::new(input).lines().map_while(Result::ok) {
-                        if sender.send(Signal::Message(line)).is_err() {
+                    let mut input = BufReader::new(input);
+                    while let Ok(Some(message)) = T::read(&mut input) {
+                        if sender.send(Signal::Message(message)).is_err() {
                             return;
                         }
                         wake();
@@ -76,17 +115,28 @@ impl Link {
             let _ = sender.send(Signal::Closed(reason));
             wake();
         });
-        Self { lines, signals }
+        Self { messages, signals }
     }
 
+    /// Connects to an emulator that runs. An error comes as the signal `Closed`.
+    ///
+    /// - `address`: the host and the port, such as `localhost:4000`.
+    /// - `wake`: a function that the link calls after each new signal.
+    pub fn connect(address: &str, wake: impl Fn() + Send + 'static) -> Self {
+        let address = address.to_owned();
+        Self::new(move || open(&address), wake)
+    }
+}
+
+impl Link {
     /// Starts an emulator for this client.
     ///
     /// The emulator ends after the client closes the link. It writes the data of its devices
     /// first.
     ///
     /// - `program`: the emulator.
-    /// - `configuration`: the configuration file. Its directory becomes the current directory,
-    ///   because the file names in a configuration are usually relative to it.
+    /// - `configuration`: the configuration file. The file names in it are relative to its directory,
+    ///   which becomes the current directory.
     /// - `wake`: a function that the link calls after each new signal.
     pub fn start(
         program: &Path,
@@ -97,7 +147,7 @@ impl Link {
         let configuration = std::path::absolute(configuration)?;
         let mut command = Command::new(program);
         command.arg("--config").arg(&configuration).args(["--control", "stdio"]);
-        if let Some(directory) = configuration.parent() {
+        if let Some(directory) = base_directory(&configuration) {
             command.current_dir(directory);
         }
         hide_window(&mut command);
@@ -114,15 +164,16 @@ impl Link {
         };
         Ok(Self::new(|| Ok(streams), wake))
     }
+}
 
-    /// Connects to an emulator that runs. An error comes as the signal `Closed`.
-    ///
-    /// - `address`: the host and the port, such as `localhost:4000`.
-    /// - `wake`: a function that the link calls after each new signal.
-    pub fn connect(address: &str, wake: impl Fn() + Send + 'static) -> Self {
-        let address = address.to_owned();
-        Self::new(move || open(&address), wake)
-    }
+/// Returns the directory for the relative file names in a configuration. This is the directory of
+/// the file. But systems for Hyperion, such as TK4-, have their configurations in the directory
+/// `conf`, and the names are relative to the directory above it.
+///
+/// - `configuration`: the absolute path of the configuration file.
+fn base_directory(configuration: &Path) -> Option<&Path> {
+    let directory = configuration.parent()?;
+    if directory.ends_with("conf") { directory.parent() } else { Some(directory) }
 }
 
 /// Opens a TCP connection.
@@ -145,13 +196,13 @@ fn open(address: &str) -> io::Result<Streams> {
     })
 }
 
-impl Transport for Link {
-    fn send(&mut self, message: String) {
+impl<T: Unit> Transport<T> for Link<T> {
+    fn send(&mut self, message: T) {
         // If the connection ended, the signal `Closed` tells this.
-        let _ = self.lines.send(message);
+        let _ = self.messages.send(message);
     }
 
-    fn receive(&mut self) -> Option<Signal> {
+    fn receive(&mut self) -> Option<Signal<T>> {
         self.signals.try_recv().ok()
     }
 }
@@ -216,3 +267,15 @@ fn hide_window(command: &mut Command) {
 /// Does nothing. Only Windows makes a console window for a program.
 #[cfg(not(windows))]
 fn hide_window(_: &mut Command) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_relative_to_the_system() {
+        for (file, directory) in [("/tk4/conf/tk4-.cnf", "/tk4"), ("/mvs/machine.toml", "/mvs")] {
+            assert_eq!(base_directory(file.as_ref()), Some(directory.as_ref()));
+        }
+    }
+}
