@@ -1,6 +1,17 @@
 # Use
 
-This document tells how to build and start the desktop program.
+This document tells how to get and start the desktop program.
+
+## Get the program for Windows
+
+1. Get `hyperhyperion-gui-x86_64-pc-windows-msvc.zip` from the [latest build](https://github.com/HyperHyperion/gui/releases/tag/latest), and extract it.
+2. Get `hyperhyperion-x86_64-pc-windows-msvc.zip` from the [latest build of the emulator](https://github.com/HyperHyperion/core/releases/tag/latest), and extract it.
+3. Copy `hyperhyperion.exe` and `wintun.dll` into the directory of `hyperhyperion-gui.exe`.
+4. Start `hyperhyperion-gui.exe`.
+
+The program is for 64-bit Intel and AMD processors, and needs a graphics driver with OpenGL. It has no digital signature. Thus Windows can show a warning at the first start.
+
+For Linux and macOS, build the program.
 
 ## Build
 

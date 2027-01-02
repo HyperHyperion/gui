@@ -1,2 +1,4 @@
 /target
 /hyperhyperion-web*
+/dist
+__pycache__/

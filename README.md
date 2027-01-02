@@ -13,7 +13,7 @@ You can use it as a program on your computer, or [in a browser](docs/WEB.md) thr
 
 **The program is not complete.** There is no stable release yet. More screens come next. The emulator and its command-line program are in the [core](https://github.com/HyperHyperion/core) repository.
 
-To build and start the program, refer to [Use](docs/USE.md). For the design and the tests, refer to [Development](docs/DEVELOPMENT.md).
+You can get the [latest build](https://github.com/HyperHyperion/gui/releases/tag/latest) for Windows and for the browser. To install, build and start the program, refer to [Use](docs/USE.md). For the design and the tests, refer to [Development](docs/DEVELOPMENT.md).
 
 ## License
 

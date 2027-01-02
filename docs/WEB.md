@@ -32,11 +32,12 @@ The page and the emulator have different licenses. Thus the emulator does not co
 
 ## Build
 
-Install the target of Rust and the tool `wasm-bindgen`. The tool must have the version of `wasm-bindgen` in `Cargo.lock`:
+Install the target of Rust and the tools `wasm-bindgen` and `cargo-about`. The tool `wasm-bindgen` must have the version of `wasm-bindgen` in `Cargo.lock`:
 
 ```
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.132 --locked
+cargo install cargo-about --features cli --locked
 python3 scripts/package_web.py hyperhyperion-web
 ```
 

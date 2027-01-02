@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-COMMON = ("Cargo.toml", "Cargo.lock", ".github/", "scripts/")
+COMMON = (".cargo/", "Cargo.toml", "Cargo.lock", ".github/", "scripts/")
 
 
 def output(*command):

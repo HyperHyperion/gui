@@ -72,3 +72,16 @@ HYPERHYPERION=/path/of/hyperhyperion cargo test --workspace -- --include-ignored
 ```
 
 For a pull request, CI tests only the changed crates and the crates that use them. `scripts/changed_crates.py` selects them. On `main`, CI tests all crates.
+
+## Packages
+
+After each merge to `main`, CI makes these files and puts them in the [latest build](https://github.com/HyperHyperion/gui/releases/tag/latest):
+
+| File | Script |
+| --- | --- |
+| `hyperhyperion-gui-x86_64-pc-windows-msvc.zip` | `scripts/package_desktop.py` |
+| `hyperhyperion-web.zip` | `scripts/package_web.py` |
+
+Each file contains the license, the address of the source code, and the licenses of the libraries and the fonts. `scripts/notices.py` writes them with the tool [cargo-about](https://github.com/EmbarkStudios/cargo-about). If a library has a license that is not in `about.toml`, the package job fails. Before you add a license to this file, read the [licensing details](LICENSING.md).
+
+The Windows program contains the C runtime library. `.cargo/config.toml` selects this.
