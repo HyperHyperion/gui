@@ -8,7 +8,9 @@ This document tells how the GUI is built, and how to test it.
 | --- | --- | --- |
 | `gui-protocol` | The requests, the answers and the events of the [control interface](https://github.com/HyperHyperion/core/blob/main/docs/CONTROL.md) | Yes |
 | `gui-model` | The state of a machine: devices, CPUs, log, and the things that the operating system needs | Yes |
+| `gui-screens` | The fonts, the colors and all screens | Yes |
 | `gui-link` | The connections of the desktop program: a process or a TCP port | No |
+| `gui-desktop` | The program `hyperhyperion-gui` | No |
 
 A crate that operates in a browser must not use files, processes, sockets, threads or the clock of `std`. For the time, use the crate `web-time`.
 
@@ -26,11 +28,26 @@ The model finds requests of MVS in the lines of its console:
 | `IEF233A M`, `IEC501A M` | MVS asks for a tape. |
 | `*01 text` | A program waits for the reply 1. |
 
+## Screens
+
+`gui_screens::App` draws the complete window with [egui](https://github.com/emilk/egui). It does not depend on a window system. A program calls `App::show` for each frame, and gives the app a `Host`. The trait `Host` contains the things that depend on the computer, such as the start of an emulator or the dialog for a file. `Host::abilities` tells which ones are possible, and the screens hide the others.
+
+Each page of the tab "Home" implements the trait `Page`. To add a page:
+
+1. Write a type that implements `Page` in `crates/screens/src/pages`.
+2. Add its address to the enum `Place`.
+
+The parts that the pages share, such as buttons, fields and tables, are in `parts.rs`. The colors are in `theme.rs`. Use text or an icon together with each color that has a meaning.
+
+Tables and the log draw only the visible rows.
+
 ## Tests
 
 ```
 cargo test --workspace
 ```
+
+The tests of `gui-screens` click on the parts of the window by their accessible names, and a substitute answers as the emulator. They do not need a display.
 
 Some tests use the real emulator. Give its path, and add `--include-ignored`:
 

@@ -7,9 +7,11 @@
 
 This repository is for the graphical interface of the [HyperHyperion](https://github.com/HyperHyperion/core) mainframe emulator.
 
-**The work has started, and there is no program to use yet.** The interface will operate the emulator from a window, with a built-in terminal. The emulator and its command-line program are in the [core](https://github.com/HyperHyperion/core) repository.
+The window shows the processors, the devices and the messages of a machine. You can start a machine, load an operating system, put tapes into drives, and reply to the system.
 
-For the design and the tests, refer to [Development](docs/DEVELOPMENT.md).
+**The program is not complete.** There is no release yet. A built-in terminal and more screens come next. The emulator and its command-line program are in the [core](https://github.com/HyperHyperion/core) repository.
+
+To build and start the program, refer to [Use](docs/USE.md). For the design and the tests, refer to [Development](docs/DEVELOPMENT.md).
 
 ## License
 

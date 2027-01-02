@@ -18,6 +18,16 @@ pub trait Transport {
     fn receive(&mut self) -> Option<Signal>;
 }
 
+impl Transport for Box<dyn Transport> {
+    fn send(&mut self, message: String) {
+        (**self).send(message);
+    }
+
+    fn receive(&mut self) -> Option<Signal> {
+        (**self).receive()
+    }
+}
+
 /// Something that comes from a [`Transport`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signal {

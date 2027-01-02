@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The things that depend on the computer or on the browser.
+
+use egui::Context;
+use gui_protocol::Transport;
+use std::sync::mpsc::Receiver;
+
+/// The things that a host can do. The screens do not show the other tasks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Abilities {
+    /// The host can start an emulator.
+    pub start_emulator: bool,
+    /// The host can connect to an emulator at an address.
+    pub connect: bool,
+    /// The user can choose a file with a window of the host.
+    pub choose_files: bool,
+}
+
+/// The connection to an emulator, or the reason why there is none.
+pub type Connection = Result<Box<dyn Transport>, String>;
+
+/// A configuration file that the user opened before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachineFile {
+    /// The name of the machine.
+    pub name: String,
+    /// The path of the file.
+    pub path: String,
+}
+
+/// The computer or the browser. No function waits.
+pub trait Host {
+    /// Returns the things that this host can do.
+    fn abilities(&self) -> Abilities;
+
+    /// Returns the configuration files that the user opened before. The newest one is first.
+    fn machines(&self) -> Vec<MachineFile> {
+        Vec::new()
+    }
+
+    /// Starts an emulator.
+    ///
+    /// - `ctx`: the window. It must draw again after each signal of the connection.
+    /// - `configuration`: the path of the configuration file.
+    fn start(&mut self, ctx: &Context, configuration: &str) -> Connection {
+        let _ = (ctx, configuration);
+        Err("This version cannot start an emulator".into())
+    }
+
+    /// Connects to an emulator that runs.
+    ///
+    /// - `ctx`: the window. It must draw again after each signal of the connection.
+    /// - `address`: the host and the port.
+    fn connect(&mut self, ctx: &Context, address: &str) -> Connection {
+        let _ = (ctx, address);
+        Err("This version cannot connect to an address".into())
+    }
+
+    /// Connects again to the emulator of a connection that ended. The window does this at intervals.
+    /// `None` is for a host where the user must do this.
+    ///
+    /// - `ctx`: the window. It must draw again after each signal of the connection.
+    fn connect_again(&mut self, ctx: &Context) -> Option<Connection> {
+        let _ = ctx;
+        None
+    }
+
+    /// Lets the user choose a file. The path comes later. It is `None` if the user chose no file.
+    ///
+    /// - `ctx`: the window. It must draw again after the choice.
+    /// - `title`: the title of the window for the choice.
+    fn choose_file(&mut self, ctx: &Context, title: &str) -> Option<Receiver<Option<String>>> {
+        let _ = (ctx, title);
+        None
+    }
+}
