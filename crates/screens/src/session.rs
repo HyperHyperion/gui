@@ -2,7 +2,7 @@
 //! The window of one machine: the header, the tabs, and the page of the open tab.
 
 use crate::home::Home;
-use crate::host::Host;
+use crate::host::{Abilities, Host};
 use crate::icon;
 use crate::messages::Messages;
 use crate::pages::Place;
@@ -115,7 +115,7 @@ impl Session {
         self.check_close(ui.ctx());
         self.terminals.iter_mut().for_each(Terminal::update);
         self.change_tab(ui);
-        let is_open = self.show_header(ui);
+        let is_open = self.show_header(ui, host.abilities());
         let terminals: Vec<_> =
             self.terminals.iter().map(|terminal| terminal.device().to_owned()).collect();
         let mut scope = Scope {
@@ -250,7 +250,8 @@ impl Session {
     /// closes the window of a machine that ended.
     ///
     /// - `ui`: the window.
-    fn show_header(&mut self, ui: &mut Ui) -> bool {
+    /// - `abilities`: the things that the host can do.
+    fn show_header(&mut self, ui: &mut Ui, abilities: Abilities) -> bool {
         let theme = Theme::of(ui);
         let is_bad = self.machine.halted_cpu().is_some() && self.machine.closed.is_none();
         let (ground, ink, quiet) = match is_bad {
@@ -273,7 +274,10 @@ impl Session {
                 ui.label(if is_bad { status.font(Font::Bold.size(15.0)) } else { status });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.machine.closed.is_some() {
-                        is_open = !parts::button(ui, "Close", Look::On(ink)).clicked();
+                        // A browser has only one machine. Without it, the first screen is empty.
+                        if abilities.start_emulator || abilities.connect {
+                            is_open = !parts::button(ui, "Close", Look::On(ink)).clicked();
+                        }
                         return;
                     }
                     if parts::button(ui, "Shut down", Look::On(ink)).clicked() {

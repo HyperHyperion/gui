@@ -97,20 +97,33 @@ impl Window {
             started: Rc::clone(&started),
             port: Rc::clone(&port),
         };
-        let mut prepare = Some(prepare);
-        let harness = Harness::builder().with_size([1280.0, 800.0]).build_ui_state(
+        let emulator_of_host = emulator.clone();
+        let harness = Self::with_host(host, move |app| prepare(app, &emulator_of_host));
+        Self { emulator, started, port, harness }
+    }
+
+    /// Opens a window with a different host.
+    ///
+    /// - `host`: the host.
+    /// - `prepare`: changes the program before the first frame.
+    fn with_host(
+        host: impl Host + 'static,
+        prepare: impl FnOnce(&mut App) + 'static,
+    ) -> Harness<'static, Option<App>> {
+        let mut parts = Some((host, prepare));
+        Harness::builder().with_size([1280.0, 800.0]).build_ui_state(
             move |ui, app: &mut Option<App>| match app {
                 Some(app) => app.show(ui),
                 // The fonts are ready in the frame after this one.
                 None => {
-                    let mut new = App::new(ui.ctx(), host.clone());
-                    prepare.take().unwrap()(&mut new, &host.emulator);
+                    let (host, prepare) = parts.take().unwrap();
+                    let mut new = App::new(ui.ctx(), host);
+                    prepare(&mut new);
                     *app = Some(new);
                 }
             },
             None,
-        );
-        Self { emulator, started, port, harness }
+        )
     }
 
     /// Opens the window of a machine.
@@ -285,4 +298,27 @@ fn a_terminal_shows_the_host_and_sends_the_keys() {
 
     window.click("Disconnect");
     window.wait("14 devices");
+}
+
+/// A host that cannot connect again.
+struct Simple(Abilities);
+
+impl Host for Simple {
+    fn abilities(&self) -> Abilities {
+        self.0
+    }
+}
+
+#[test]
+fn a_browser_cannot_close_its_machine() {
+    let is_closable = |abilities| {
+        let mut window = Window::with_host(Simple(abilities), |app| {
+            app.open("MVS", Ended(Some(Signal::Closed("the connection ended".into()))), None);
+        });
+        window.run_steps(4);
+        assert!(window.query_by_label("Home").is_some());
+        window.query_by_label("Close").is_some()
+    };
+    assert!(is_closable(Abilities { connect: true, ..Abilities::default() }));
+    assert!(!is_closable(Abilities::default()));
 }

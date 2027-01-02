@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; style-src 'unsafe-inline'">
+<title>HyperHyperion</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: light-dark(#ffffff, #161819); }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+  #notice { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; font: 16px/1.5 system-ui, sans-serif; color: light-dark(#1b1d1e, #e8eaeb); }
+  #notice[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div id="notice" role="status">Loading the Support Element…</div>
+<script type="module" src="start.js"></script>
+</body>
+</html>
