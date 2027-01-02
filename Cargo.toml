@@ -25,3 +25,11 @@ web-time = "1"
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
+
+# The browser loads the page before the user sees something. Thus the size is important.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

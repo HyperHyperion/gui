@@ -11,6 +11,7 @@ This document tells how the GUI is built, and how to test it.
 | `gui-screens` | The fonts, the colors and all screens | Yes |
 | `gui-link` | The connections of the desktop program: a process or a TCP port | No |
 | `gui-desktop` | The program `hyperhyperion-gui` | No |
+| `gui-web` | The [page for the browser](WEB.md) | Only there |
 
 A crate that operates in a browser must not use files, processes, sockets, threads or the clock of `std`. For the time, use the crate `web-time`.
 

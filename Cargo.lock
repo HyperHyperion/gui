@@ -1339,6 +1339,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gui-web"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "gui-model",
+ "gui-protocol",
+ "gui-screens",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

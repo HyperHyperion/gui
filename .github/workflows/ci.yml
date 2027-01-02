@@ -76,7 +76,31 @@ jobs:
     timeout-minutes: 15
     env:
       # The crates that the web version shares with the desktop program.
-      SHARED: -p gui-protocol -p gui-model -p gui-screens
+      SHARED: -p gui-protocol -p gui-model -p gui-screens -p gui-web
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Lint
+        run: cargo clippy --locked $SHARED --target wasm32-unknown-unknown -- -D warnings
+
+  web:
+    name: Publish the web version
+    # Only a merge to main makes the page for users, and only if the tests pass.
+    if: github.ref == 'refs/heads/main'
+    needs: [test, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-web
     steps:
       - uses: actions/checkout@v7
 
@@ -84,8 +108,31 @@ jobs:
         run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Check
-        run: cargo check --locked $SHARED --target wasm32-unknown-unknown
+      - name: Read the version of wasm-bindgen
+        id: version
+        # The tool and the library must have the same version.
+        run: echo "bindgen=$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')" >> "$GITHUB_OUTPUT"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.version.outputs.bindgen }}
+
+      - name: Build the page
+        run: |
+          python3 scripts/package_web.py hyperhyperion-web
+          zip -r hyperhyperion-web.zip hyperhyperion-web
+
+      - name: Publish the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The release always contains the newest build of main. The license needs the source.
+          notes="Development build of commit $GITHUB_SHA. It is not a stable release. The license is the AGPL-3.0-only. You can get the [complete source code](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) without charge."
+          if gh release view latest > /dev/null 2>&1; then
+            gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true
+            gh release edit latest --prerelease --notes "$notes"
+          else
+            gh release create latest --prerelease --target "$GITHUB_SHA" --title "Latest build" --notes "$notes"
+          fi
+          gh release upload latest hyperhyperion-web.zip --clobber
