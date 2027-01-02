@@ -7,44 +7,84 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gui_protocol::{Signal, Transport};
+use js_sys::{ArrayBuffer, Uint8Array};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{CloseEvent, MessageEvent, WebSocket};
+use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
 
-/// The address of the control interface on the web server.
-const CONTROL_PATH: &str = "/control";
+/// The contents of a WebSocket.
+pub trait Payload: Sized + 'static {
+    /// The address on the web server.
+    const PATH: &'static str;
+
+    /// Sends this message.
+    ///
+    /// - `socket`: the connection. It is open.
+    fn send(&self, socket: &WebSocket) -> Result<(), JsValue>;
+
+    /// Reads a message. The result is `None` if it has a different type.
+    ///
+    /// - `data`: the data from the browser.
+    fn read(data: JsValue) -> Option<Self>;
+}
+
+/// The control interface.
+impl Payload for String {
+    const PATH: &'static str = "/control";
+
+    fn send(&self, socket: &WebSocket) -> Result<(), JsValue> {
+        socket.send_with_str(self)
+    }
+
+    fn read(data: JsValue) -> Option<Self> {
+        data.as_string()
+    }
+}
+
+/// A terminal.
+impl Payload for Vec<u8> {
+    const PATH: &'static str = "/terminal";
+
+    fn send(&self, socket: &WebSocket) -> Result<(), JsValue> {
+        socket.send_with_u8_array(self)
+    }
+
+    fn read(data: JsValue) -> Option<Self> {
+        data.dyn_ref::<ArrayBuffer>().map(|buffer| Uint8Array::new(buffer).to_vec())
+    }
+}
 
 /// The data that the functions of the browser and the program use.
-struct State {
+struct State<T> {
     /// The messages from the emulator that the program did not read yet.
-    received: VecDeque<Signal>,
+    received: VecDeque<Signal<T>>,
     /// The messages that wait until the connection is open.
-    waiting: Vec<String>,
+    waiting: Vec<T>,
     /// Tells the program that there is a new message.
     wake: Box<dyn Fn()>,
 }
 
-impl State {
+impl<T> State<T> {
     /// Keeps a signal for the program, and wakes the program.
     ///
     /// - `signal`: the signal.
-    fn receive(&mut self, signal: Signal) {
+    fn receive(&mut self, signal: Signal<T>) {
         self.received.push_back(signal);
         (self.wake)();
     }
 }
 
 /// A connection through a WebSocket. It closes when the value drops.
-pub struct WebTransport {
+pub struct WebTransport<T = String> {
     socket: WebSocket,
-    state: Rc<RefCell<State>>,
+    state: Rc<RefCell<State<T>>>,
     /// The browser calls these functions. They must exist as long as the socket.
     _on_open: Closure<dyn FnMut()>,
     _on_message: Closure<dyn FnMut(MessageEvent)>,
     _on_close: Closure<dyn FnMut(CloseEvent)>,
 }
 
-impl WebTransport {
+impl<T: Payload> WebTransport<T> {
     /// Connects to the server that the page comes from.
     ///
     /// - `wake`: the transport calls this function for each new signal.
@@ -52,10 +92,11 @@ impl WebTransport {
         let location = web_sys::window().ok_or("there is no window")?.location();
         // A page with encryption can use only a WebSocket with encryption.
         let scheme = if location.protocol()? == "https:" { "wss" } else { "ws" };
-        let socket = WebSocket::new(&format!("{scheme}://{}{CONTROL_PATH}", location.host()?))?;
+        let socket = WebSocket::new(&format!("{scheme}://{}{}", location.host()?, T::PATH))?;
+        socket.set_binary_type(BinaryType::Arraybuffer);
         let state = Rc::new(RefCell::new(State {
             received: VecDeque::new(),
-            waiting: Vec::new(),
+            waiting: Vec::<T>::new(),
             wake: Box::new(wake),
         }));
 
@@ -63,13 +104,13 @@ impl WebTransport {
         let on_open = Closure::<dyn FnMut()>::new(move || {
             for message in opened.borrow_mut().waiting.drain(..) {
                 // If this is not successful, the browser also closes the connection.
-                let _ = sender.send_with_str(&message);
+                let _ = message.send(&sender);
             }
         });
         let changed = Rc::clone(&state);
         let on_message = Closure::<dyn FnMut(_)>::new(move |event: MessageEvent| {
-            if let Some(text) = event.data().as_string() {
-                changed.borrow_mut().receive(Signal::Message(text));
+            if let Some(message) = T::read(event.data()) {
+                changed.borrow_mut().receive(Signal::Message(message));
             }
         });
         let closed = Rc::clone(&state);
@@ -95,22 +136,22 @@ fn describe(event: &CloseEvent) -> String {
     }
 }
 
-impl Transport for WebTransport {
-    fn send(&mut self, message: String) {
+impl<T: Payload> Transport<T> for WebTransport<T> {
+    fn send(&mut self, message: T) {
         if self.socket.ready_state() == WebSocket::CONNECTING {
             self.state.borrow_mut().waiting.push(message);
         } else {
             // If the connection ended, the program also gets `Signal::Closed`.
-            let _ = self.socket.send_with_str(&message);
+            let _ = message.send(&self.socket);
         }
     }
 
-    fn receive(&mut self) -> Option<Signal> {
+    fn receive(&mut self) -> Option<Signal<T>> {
         self.state.borrow_mut().received.pop_front()
     }
 }
 
-impl Drop for WebTransport {
+impl<T> Drop for WebTransport<T> {
     fn drop(&mut self) {
         // The browser must not call a function that does not exist anymore.
         self.socket.set_onopen(None);

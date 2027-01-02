@@ -56,14 +56,14 @@ The directory `crates/screens/src/terminal` contains the tab for a 3270 terminal
 
 | Part | Task |
 | --- | --- |
-| `Host::open_terminal` | Opens the connection to the terminal port |
+| `Host::open_terminal` | Opens the connection: the desktop program uses the terminal port, and the page uses the web server |
 | `openpcomm_core` | Reads the 3270 data, and makes the answers |
 | `view.rs` | Draws the cells |
 | `keys.rs` | Connects the keys of the computer to the keys of the terminal |
 
 The terminal gives the device number to the emulator as the LU name. Thus the user gets the selected device.
 
-`Cargo.toml` contains a fixed commit of PCOMM-rs, because its interface can change. Terminals do not operate in a browser yet, because the library needs `std::time::Instant`.
+`Cargo.toml` contains a fixed commit of PCOMM-rs, because its interface can change.
 
 ## Tests
 

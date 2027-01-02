@@ -18,7 +18,7 @@ gui-model = { path = "crates/model" }
 gui-protocol = { path = "crates/protocol" }
 gui-screens = { path = "crates/screens" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
-openpcomm-core = { git = "https://github.com/OpenPCOMM/PCOMM-rs", rev = "b4079aeed89ac59beb7086bac3bcda29d4d6d22c" }
+openpcomm-core = { git = "https://github.com/OpenPCOMM/PCOMM-rs", rev = "522c7be8d79e3b7c8329bc15b16c81d0e15bafc9" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 web-time = "1"
