@@ -22,7 +22,7 @@ impl Emulator {
     /// Starts a server with one tape drive, and a machine that uses it.
     fn start() -> (Self, Machine) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let link = Link::connect(&listener.local_addr().unwrap().to_string(), || {}).unwrap();
+        let link = Link::connect(&listener.local_addr().unwrap().to_string(), || {});
         let (stream, _) = listener.accept().unwrap();
         let (sender, requests) = channel();
         let (input, mut output) = (stream.try_clone().unwrap(), stream.try_clone().unwrap());
@@ -165,7 +165,7 @@ fn the_emulator_halts_and_gets_a_tape() {
     machine.command("ipl 148");
     wait(&mut machine, |machine| machine.halted_cpu().is_some());
     assert_eq!(machine.cpus[0].state, CpuState::Halted);
-    machine.read_registers(0);
+    machine.watch_registers(Some(0));
     wait(&mut machine, |machine| machine.registers.is_some());
     machine.command("quit");
     wait(&mut machine, |machine| machine.closed.is_some());

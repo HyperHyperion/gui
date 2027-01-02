@@ -10,9 +10,14 @@ repository = "https://github.com/HyperHyperion/gui"
 publish = false
 
 [workspace.dependencies]
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+egui_extras = { version = "0.38", default-features = false }
+egui_kittest = "0.38"
 gui-link = { path = "crates/link" }
 gui-model = { path = "crates/model" }
 gui-protocol = { path = "crates/protocol" }
+gui-screens = { path = "crates/screens" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 web-time = "1"

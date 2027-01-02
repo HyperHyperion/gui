@@ -16,6 +16,29 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 /// The largest text that the client keeps from the standard error output.
 const ERROR_LIMIT: u64 = 64 * 1024;
 
+/// The two directions of an open connection.
+struct Streams {
+    /// The data from the emulator.
+    input: Box<dyn Read + Send>,
+    /// The data for the emulator.
+    output: Box<dyn Write + Send>,
+    /// Waits for the end of the emulator and gives its error message, after the input ended.
+    reason: Box<dyn FnOnce() -> String + Send>,
+}
+
+/// Writes lines until the link goes away. Then the output closes, and the emulator sees this.
+///
+/// - `output`: the data for the emulator.
+/// - `lines`: the lines.
+fn write(mut output: impl Write, lines: Receiver<String>) {
+    for mut line in lines {
+        line.push('\n');
+        if output.write_all(line.as_bytes()).and_then(|()| output.flush()).is_err() {
+            break;
+        }
+    }
+}
+
 /// A connection that uses one thread for each direction. Thus the window never waits.
 ///
 /// The connection ends when this object goes away.
@@ -25,39 +48,32 @@ pub struct Link {
 }
 
 impl Link {
-    /// Makes a link from two streams.
+    /// Makes a link. A new thread opens the connection, because this can need some seconds.
     ///
-    /// - `input`: the data from the emulator.
-    /// - `output`: the data for the emulator.
-    /// - `reason`: waits for the end of the emulator and gives its error message. The link calls
-    ///   it after the input ended.
+    /// - `open`: opens the connection.
     /// - `wake`: a function that the link calls after each new signal. A window uses it to draw
     ///   again.
     fn new(
-        input: impl Read + Send + 'static,
-        mut output: impl Write + Send + 'static,
-        reason: impl FnOnce() -> String + Send + 'static,
+        open: impl FnOnce() -> io::Result<Streams> + Send + 'static,
         wake: impl Fn() + Send + 'static,
     ) -> Self {
-        let (lines, to_write) = channel::<String>();
+        let (lines, to_write) = channel();
         let (sender, signals) = channel();
         thread::spawn(move || {
-            // The loop ends with the link. Then the output closes, and the emulator sees this.
-            for mut line in to_write {
-                line.push('\n');
-                if output.write_all(line.as_bytes()).and_then(|()| output.flush()).is_err() {
-                    break;
+            let reason = match open() {
+                Ok(Streams { input, output, reason }) => {
+                    thread::spawn(move || write(output, to_write));
+                    for line in BufReader::new(input).lines().map_while(Result::ok) {
+                        if sender.send(Signal::Message(line)).is_err() {
+                            return;
+                        }
+                        wake();
+                    }
+                    reason()
                 }
-            }
-        });
-        thread::spawn(move || {
-            for line in BufReader::new(input).lines().map_while(Result::ok) {
-                if sender.send(Signal::Message(line)).is_err() {
-                    return;
-                }
-                wake();
-            }
-            let _ = sender.send(Signal::Closed(reason()));
+                Err(error) => error.to_string(),
+            };
+            let _ = sender.send(Signal::Closed(reason));
             wake();
         });
         Self { lines, signals }
@@ -91,25 +107,42 @@ impl Link {
         let input = child.stdout.take().ok_or_else(missing)?;
         let output = child.stdin.take().ok_or_else(missing)?;
         let errors = child.stderr.take().ok_or_else(missing)?;
-        Ok(Self::new(input, output, collect(child, errors), wake))
+        let streams = Streams {
+            input: Box::new(input),
+            output: Box::new(output),
+            reason: Box::new(collect(child, errors)),
+        };
+        Ok(Self::new(|| Ok(streams), wake))
     }
 
-    /// Connects to an emulator that runs.
+    /// Connects to an emulator that runs. An error comes as the signal `Closed`.
     ///
     /// - `address`: the host and the port, such as `localhost:4000`.
     /// - `wake`: a function that the link calls after each new signal.
-    pub fn connect(address: &str, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
-        let mut result = Err(io::Error::new(io::ErrorKind::NotFound, "the host has no address"));
-        for address in address.to_socket_addrs()? {
-            result = TcpStream::connect_timeout(&address, CONNECT_LIMIT);
-            if result.is_ok() {
-                break;
-            }
-        }
-        let stream = result?;
-        stream.set_nodelay(true)?;
-        Ok(Self::new(stream.try_clone()?, Closing(stream), String::new, wake))
+    pub fn connect(address: &str, wake: impl Fn() + Send + 'static) -> Self {
+        let address = address.to_owned();
+        Self::new(move || open(&address), wake)
     }
+}
+
+/// Opens a TCP connection.
+///
+/// - `address`: the host and the port.
+fn open(address: &str) -> io::Result<Streams> {
+    let mut result = Err(io::Error::new(io::ErrorKind::NotFound, "the host has no address"));
+    for address in address.to_socket_addrs()? {
+        result = TcpStream::connect_timeout(&address, CONNECT_LIMIT);
+        if result.is_ok() {
+            break;
+        }
+    }
+    let stream = result?;
+    stream.set_nodelay(true)?;
+    Ok(Streams {
+        input: Box::new(stream.try_clone()?),
+        output: Box::new(Closing(stream)),
+        reason: Box::new(String::new),
+    })
 }
 
 impl Transport for Link {

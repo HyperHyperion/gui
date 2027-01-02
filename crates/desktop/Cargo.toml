@@ -1,0 +1,23 @@
+[package]
+name = "gui-desktop"
+description = "The desktop program of HyperHyperion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hyperhyperion-gui"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "accesskit"] }
+etcetera = "0.11.0"
+gui-link.workspace = true
+gui-screens.workspace = true
+pollster = "1.0.3"
+rfd = "0.18.0"
+
+[lints]
+workspace = true

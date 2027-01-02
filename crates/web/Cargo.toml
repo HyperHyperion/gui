@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 eframe = { version = "0.38.1", default-features = false, features = ["glow"] }
 gui-model.workspace = true
 gui-protocol.workspace = true
+gui-screens.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-time.workspace = true

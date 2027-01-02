@@ -27,3 +27,5 @@ The [emulator](https://github.com/HyperHyperion/core) is under the Q Public Lice
 ## Third-party code
 
 All code in the GUI must be permitted under the AGPL and under the commercial license. Before you add code or a library from a different project, make sure that its license permits the two. Code that is available only under the GPL, the LGPL or the AGPL does not.
+
+The fonts Hanken Grotesk and Martian Mono in `crates/screens/fonts` are under the SIL Open Font License 1.1. Their licenses are in the same directory.

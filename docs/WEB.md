@@ -4,7 +4,7 @@ This document tells how to use the web version of the Support Element, and how i
 
 ## Use the page
 
-1. Get `hyperhyperion-web.zip` and extract it.
+1. Get `hyperhyperion-web.zip` from the [latest build](https://github.com/HyperHyperion/gui/releases/tag/latest), and extract it.
 2. Put these statements into the configuration file of the machine, with the path of the directory:
 
    ```
@@ -13,6 +13,8 @@ This document tells how to use the web version of the Support Element, and how i
    ```
 
 3. Start the emulator, and open `http://localhost:8081/`.
+
+The page controls the machine of this emulator only. If the emulator stops, the page connects again after you start it. File names in the page are names on the computer of the emulator.
 
 To use the page from a different computer, set a password: `httpport 8081 auth user password`. The data are not encrypted. Thus use a tunnel, such as SSH, or a different server that adds encryption. The [web server](https://github.com/HyperHyperion/core/blob/main/docs/WEB.md) has more rules.
 
