@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  select:
+    name: Select the crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      packages: ${{ steps.select.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The comparison with the base branch needs the history.
+          fetch-depth: 0
+
+      - name: Select the crates
+        id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # A pull request tests the affected crates. Main tests all crates.
+          if [ -n "$BASE" ]; then packages=$(python3 scripts/changed_crates.py "$BASE"); else packages=--workspace; fi
+          echo "Selected: ${packages:-no crates}"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test (${{ matrix.runner }})
+    needs: select
+    if: needs.select.outputs.packages != ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+
+      - name: Check the format
+        run: cargo fmt --all --check
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Pull requests use the cache from main, and do not write their own.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Lint
+        run: cargo clippy --locked ${{ needs.select.outputs.packages }} --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --no-fail-fast ${{ needs.select.outputs.packages }}
+
+  browser:
+    name: Check for the browser
+    needs: select
+    if: needs.select.outputs.packages != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The crates that the web version shares with the desktop program.
+      SHARED: -p gui-protocol -p gui-model
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check
+        run: cargo check --locked $SHARED --target wasm32-unknown-unknown
