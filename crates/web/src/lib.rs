@@ -11,7 +11,7 @@ use eframe::egui::{Context, Ui};
 use eframe::{Frame, WebOptions, WebRunner};
 use gui_protocol::Transport;
 use gui_screens::{Abilities, App, Host};
-use transport::WebTransport;
+use transport::{Payload, WebTransport};
 use wasm_bindgen::prelude::*;
 
 /// The name of the machine until the emulator gives a better one.
@@ -22,11 +22,17 @@ struct Browser;
 
 impl Host for Browser {
     fn abilities(&self) -> Abilities {
-        Abilities::default()
+        Abilities { open_terminals: true, ..Abilities::default() }
     }
 
     fn connect_again(&mut self, context: &Context) -> Option<Result<Box<dyn Transport>, String>> {
-        Some(connect(context).map(|transport| Box::new(transport) as Box<dyn Transport>))
+        Some(connect::<String>(context).map(|transport| Box::new(transport) as Box<dyn Transport>))
+    }
+
+    /// Opens a terminal through the web server. Thus the page does not need the port.
+    fn open_terminal(&mut self, context: &Context, _: u16) -> Option<Box<dyn Transport<Vec<u8>>>> {
+        // The browser refuses only addresses that are not correct.
+        Some(Box::new(connect::<Vec<u8>>(context).ok()?))
     }
 }
 
@@ -39,10 +45,10 @@ impl eframe::App for Page {
     }
 }
 
-/// Connects to the emulator.
+/// Connects to the emulator. The type of the messages selects the control interface or a terminal.
 ///
 /// - `context`: draws the screens again when a message comes.
-fn connect(context: &Context) -> Result<WebTransport, String> {
+fn connect<T: Payload>(context: &Context) -> Result<WebTransport<T>, String> {
     let context = context.clone();
     WebTransport::connect(move || context.request_repaint())
         .map_err(|error| format!("The browser refuses the connection: {error:?}"))
@@ -56,7 +62,7 @@ pub async fn start(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
     let create = |creation: &eframe::CreationContext<'_>| {
         let context = &creation.egui_ctx;
         let mut app = App::new(context, Browser);
-        app.open(MACHINE, connect(context)?, None);
+        app.open(MACHINE, connect::<String>(context)?, None);
         Ok(Box::new(Page(app)) as Box<dyn eframe::App>)
     };
     WebRunner::new().start(canvas, WebOptions::default(), Box::new(create)).await

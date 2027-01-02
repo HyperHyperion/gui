@@ -16,7 +16,7 @@ use openpcomm_core::keyboard::{Inhibit, Key, OperatorInfo};
 use openpcomm_core::screen::Block;
 use openpcomm_core::session::PasteFlow;
 use openpcomm_core::session3270::{Options3270, Session3270};
-use std::time::Instant;
+use openpcomm_core::time::Instant;
 use view::{GROUND, Grid, TEXT};
 
 /// The keys below the screen, for a keyboard without them and for a mouse.
@@ -90,7 +90,9 @@ impl Terminal {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let text = if self.closed.is_some() { "Close" } else { "Disconnect" };
                     is_open = !parts::button(ui, text, Look::Normal).clicked();
-                    if parts::button(ui, "Paste", Look::Normal).clicked() {
+                    // A browser gives the clipboard only to Ctrl+V.
+                    let can_paste = cfg!(not(target_arch = "wasm32"));
+                    if can_paste && parts::button(ui, "Paste", Look::Normal).clicked() {
                         ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
                         self.wants_focus = true;
                     }
@@ -312,5 +314,6 @@ fn status(info: &OperatorInfo) -> &'static str {
         Inhibit::FieldFull => "The field is full. Press Reset.",
         Inhibit::WrongSet => "The field does not accept this character. Press Reset.",
         Inhibit::NotSupported => "This key has no function here. Press Reset.",
+        Inhibit::OperatorError => "The screen shows an error. Press Reset.",
     }
 }
