@@ -10,6 +10,8 @@ use std::sync::mpsc::Receiver;
 pub struct Abilities {
     /// The host can start an emulator.
     pub start_emulator: bool,
+    /// The host can make the configuration file of a new machine.
+    pub make_machine: bool,
     /// The host can connect to an emulator at an address.
     pub connect: bool,
     /// The user can choose a file with a window of the host.
@@ -47,6 +49,33 @@ pub trait Host {
     fn start(&mut self, ctx: &Context, configuration: &str) -> Connection {
         let _ = (ctx, configuration);
         Err("This version cannot start an emulator".into())
+    }
+
+    /// Returns the path of the configuration file for a new machine. `None` is for a name without
+    /// letters, and for a host that cannot make a machine.
+    ///
+    /// - `name`: the name of the machine. It can be empty.
+    fn new_machine(&self, name: &str) -> Option<String> {
+        let _ = name;
+        None
+    }
+
+    /// Writes the configuration file of a new machine. It does not replace a file.
+    ///
+    /// - `path`: the path of the file.
+    /// - `text`: the configuration.
+    fn make_machine(&mut self, path: &str, text: &str) -> Result<(), String> {
+        let _ = (path, text);
+        Err("This version cannot make a machine".into())
+    }
+
+    /// Prepares a configuration file before the emulator writes it again: the first file stays with
+    /// the extension `old`. The result is the absolute path of the file.
+    ///
+    /// - `path`: the path of the file.
+    fn keep_configuration(&mut self, path: &str) -> Result<String, String> {
+        let _ = path;
+        Err("This version cannot change the configuration file".into())
     }
 
     /// Connects to an emulator that runs.

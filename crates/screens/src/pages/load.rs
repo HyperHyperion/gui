@@ -44,7 +44,7 @@ impl Page for Load {
             .position(|device| Some(&device.address) == self.selected.as_ref())
             .or(only_disk);
         if let Some(device) = index.map(|index| &devices[index]) {
-            let name = format!("{} {}", device.kind.name(), device.number()).to_lowercase();
+            let name = device.title_in_text();
             let is_running = scope.machine.is_running();
             let title = if is_running { "The system is running" } else { "Start the system" };
             parts::pane(ui, parts::bold(title, 16.0), |ui| {

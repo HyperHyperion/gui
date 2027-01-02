@@ -11,5 +11,7 @@ mod client;
 mod protocol;
 
 pub use client::{Client, Message, Signal, Transport};
-pub use protocol::{Cpu, Device, Error, Event, EventKind, Hello, Properties, Registers};
+pub use protocol::{
+    Cpu, Device, Error, Event, EventKind, Hello, Output, Properties, PropertyRule, Registers, Tape,
+};
 pub use protocol::{Reply, Request};

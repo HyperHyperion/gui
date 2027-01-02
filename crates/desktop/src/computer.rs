@@ -7,6 +7,8 @@ use etcetera::BaseStrategy;
 use gui_link::Link;
 use gui_protocol::Transport;
 use gui_screens::{Abilities, Connection, Host, MachineFile, machine_name};
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -20,6 +22,8 @@ const LOCAL: &str = "127.0.0.1";
 /// This computer.
 pub struct Computer {
     recent: Recent,
+    /// The directory of the user.
+    home: Option<PathBuf>,
     /// The name or the address of the computer with the emulator.
     emulator: String,
 }
@@ -29,13 +33,20 @@ impl Computer {
     pub fn new() -> Self {
         let settings = etcetera::choose_base_strategy().ok();
         let file = settings.map(|all| all.config_dir().join("hyperhyperion/machines.txt"));
-        Self { recent: Recent::read(file), emulator: LOCAL.into() }
+        let home = etcetera::home_dir().ok();
+        Self { recent: Recent::read(file), home, emulator: LOCAL.into() }
     }
 }
 
 impl Host for Computer {
     fn abilities(&self) -> Abilities {
-        Abilities { start_emulator: true, connect: true, choose_files: true, open_terminals: true }
+        Abilities {
+            start_emulator: true,
+            make_machine: true,
+            connect: true,
+            choose_files: true,
+            open_terminals: true,
+        }
     }
 
     fn machines(&self) -> Vec<MachineFile> {
@@ -59,6 +70,41 @@ impl Host for Computer {
         // The machine also operates if the list is not writable.
         let _ = self.recent.add(&path.to_string_lossy());
         Ok(Box::new(link))
+    }
+
+    fn new_machine(&self, name: &str) -> Option<String> {
+        // All systems accept these characters in a name.
+        let letter = |one: char| if one.is_alphanumeric() { one } else { '-' };
+        let name: String = name.trim().chars().map(letter).collect();
+        let name = name.trim_matches('-').to_lowercase();
+        if name.is_empty() {
+            return None;
+        }
+        let directory = self.home.as_ref()?.join("HyperHyperion").join(name);
+        Some(directory.join("machine.toml").to_string_lossy().into_owned())
+    }
+
+    fn make_machine(&mut self, path: &str, text: &str) -> Result<(), String> {
+        let error = |error: std::io::Error| match error.kind() {
+            ErrorKind::AlreadyExists => format!("{path} exists already. Type a different name."),
+            _ => format!("The program cannot write {path}: {error}"),
+        };
+        if let Some(directory) = Path::new(path).parent() {
+            fs::create_dir_all(directory).map_err(error)?;
+        }
+        let mut file = File::create_new(path).map_err(error)?;
+        file.write_all(text.as_bytes()).map_err(error)
+    }
+
+    fn keep_configuration(&mut self, path: &str) -> Result<String, String> {
+        let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+        let path = path.to_string_lossy().into_owned();
+        let old = format!("{path}.old");
+        if !Path::new(&old).exists() {
+            fs::copy(&path, &old)
+                .map_err(|error| format!("The program cannot write {old}: {error}"))?;
+        }
+        Ok(path)
     }
 
     fn connect(&mut self, ctx: &Context, address: &str) -> Connection {

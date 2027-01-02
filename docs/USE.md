@@ -30,6 +30,32 @@ The program searches for the emulator in this sequence:
 
 The list of machines is the file `hyperhyperion/machines.txt` in the directory for settings of the user.
 
+## Make a new machine
+
+On the first screen, select "Make a new machine". The form writes the file `HyperHyperion/NAME/machine.toml` in your home directory, and starts the machine. Then the window shows the page "Add a device" for the first disk.
+
+HyperHyperion does not contain an operating system. Use your own disk files.
+
+## Change a machine
+
+| Task | Page |
+| --- | --- |
+| Add a device, or make an empty disk or tape | "Devices", then "Add a device" |
+| Remove a device | "Devices": select the device |
+| Change the CPUs, the storage, the clock or the ports | "Configuration" |
+
+Some changes need stopped CPUs. Then the page shows a button that stops them.
+
+If the window started the emulator, a change can also go to the configuration file. The emulator writes the complete file again. The new file does not have the comments, the variables and the included files of the old one. The first time, the window copies the old file to a file with the additional extension `.old`.
+
+For a Hyperion configuration file, this function is off until you select it.
+
+New files are in the directory of the machine, if you do not type a path.
+
+## Read the output of a printer
+
+On the page "Devices", select a printer or a card punch, and then "Show the output". The tab shows new lines immediately while you are at the end of the text. For a large file, it shows the last 4 MB.
+
 ## Connect to an emulator that runs
 
 Start the emulator with its [control interface](https://github.com/HyperHyperion/core/blob/main/docs/CONTROL.md) on a TCP port. Then type the address and the token on the first screen.
