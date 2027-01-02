@@ -76,7 +76,7 @@ jobs:
     timeout-minutes: 15
     env:
       # The crates that the web version shares with the desktop program.
-      SHARED: -p gui-protocol -p gui-model
+      SHARED: -p gui-protocol -p gui-model -p gui-screens
     steps:
       - uses: actions/checkout@v7
 

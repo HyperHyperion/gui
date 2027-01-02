@@ -1,0 +1,23 @@
+[package]
+name = "gui-screens"
+description = "The screens of the GUI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
+gui-model.workspace = true
+gui-protocol.workspace = true
+serde_json.workspace = true
+web-time.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+
+[lints]
+workspace = true

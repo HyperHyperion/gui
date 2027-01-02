@@ -23,10 +23,12 @@ pub struct Machine {
     pub devices: Vec<Device>,
     /// The properties of the configuration.
     pub properties: Properties,
-    /// The registers of the CPU that [`Machine::read_registers`] selected last.
+    /// The registers of the CPU that [`Machine::watch_registers`] selected.
     pub registers: Option<(u16, Registers)>,
     /// The reason why the connection ended. It is empty if the emulator ended normally.
     pub closed: Option<String>,
+    /// The CPU whose registers a window shows.
+    watched: Option<u16>,
     asked_at: Option<Instant>,
 }
 
@@ -48,6 +50,7 @@ impl Machine {
             properties: Properties::new(),
             registers: None,
             closed: None,
+            watched: None,
             asked_at: None,
         }
     }
@@ -73,10 +76,13 @@ impl Machine {
         }
     }
 
-    /// Asks for the state of the CPUs and the devices.
+    /// Asks for the state of the CPUs and the devices, and for the registers that a window shows.
     fn ask(&mut self) {
         for request in [Request::Cpus, Request::Devices] {
             self.ask_one_time(request);
+        }
+        if let Some(cpu) = self.watched {
+            self.ask_one_time(Request::Registers { cpu });
         }
     }
 
@@ -103,6 +109,7 @@ impl Machine {
                 self.write(LineKind::Error, &format!("{count} messages are not in this list"));
             }
             Message::Closed(reason) => {
+                reason.lines().for_each(|line| self.write(LineKind::Error, line));
                 self.closed = Some(reason);
                 self.prompts.clear();
             }
@@ -149,7 +156,9 @@ impl Machine {
                 self.devices = devices;
             }
             Reply::Registers(registers) => {
-                if let Request::Registers { cpu } = request {
+                if let Request::Registers { cpu } = request
+                    && self.watched == Some(*cpu)
+                {
                     self.registers = Some((*cpu, *registers));
                 }
             }
@@ -202,11 +211,17 @@ impl Machine {
         self.command(&format!("devinit {} {}", crate::short_number(device), quoted(file)));
     }
 
-    /// Asks for the registers of a CPU. They come into [`Machine::registers`].
+    /// Selects the CPU whose registers come into [`Machine::registers`] at intervals.
     ///
-    /// - `cpu`: the address of the CPU.
-    pub fn read_registers(&mut self, cpu: u16) {
-        self.ask_one_time(Request::Registers { cpu });
+    /// - `cpu`: the address of the CPU, or `None` if no window shows registers.
+    pub fn watch_registers(&mut self, cpu: Option<u16>) {
+        if self.watched != cpu {
+            self.watched = cpu;
+            self.registers = None;
+            if let Some(cpu) = cpu {
+                self.ask_one_time(Request::Registers { cpu });
+            }
+        }
     }
 
     /// Returns the first console whose lines come as events.
@@ -217,6 +232,12 @@ impl Machine {
     /// Returns the first CPU that cannot continue.
     pub fn halted_cpu(&self) -> Option<&Cpu> {
         self.cpus.iter().find(|cpu| cpu.state == CpuState::Halted)
+    }
+
+    /// Returns true if a CPU does instructions or waits for an interruption.
+    pub fn is_running(&self) -> bool {
+        let states = [CpuState::Running, CpuState::Waiting];
+        self.closed.is_none() && self.cpus.iter().any(|cpu| states.contains(&cpu.state))
     }
 
     /// Returns the speed of all CPUs in million instructions each second.

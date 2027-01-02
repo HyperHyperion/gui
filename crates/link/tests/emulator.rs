@@ -20,7 +20,7 @@ fn connect<T: Send + 'static>(
         let (stream, _) = listener.accept().unwrap();
         serve(BufReader::new(stream.try_clone().unwrap()), stream)
     });
-    (Link::connect(&address, || {}).unwrap(), server)
+    (Link::connect(&address, || {}), server)
 }
 
 #[test]
@@ -30,6 +30,15 @@ fn the_connection_ends_with_the_client() {
     client.send(Request::Hello { token: None });
     drop(client);
     assert_eq!(server.join().unwrap(), 1);
+}
+
+#[test]
+fn a_host_that_does_not_answer_is_an_error() {
+    // The port is free again after the listener goes away.
+    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let mut client = Client::new(Link::connect(&address, || {}));
+    let Some(Message::Closed(reason)) = wait(&mut client) else { panic!("there is a host") };
+    assert!(!reason.is_empty());
 }
 
 #[test]
